@@ -104,6 +104,25 @@ class Analysis:
         return df_query
 
 
+    def _statistics_columns(self, df_agg):
+        '''
+        Return a set of column names for all features present in df_agg. Returns (feature,
+        statistic,column) for each feature.
+        
+        :param df_agg: Aggregated dataframe of measurements
+        :type df_agg: Pandas DataFrame
+        '''
+        sets_found = []
+        metadata = non_feature_columns(df_agg.columns)
+        for col in df_agg.columns:
+            if col in metadata or '_' not in col:
+                continue
+            feat, stat = col.rsplit('_', 1)
+            if stat in AGG_LABELS:
+                sets_found.append((feat, stat, col))
+        return sets_found
+
+
     def plot_feature_histogram(self, plot_type='all', feature='', agg_type='', uniprot='',
                                chain='', resid='', save_name='', show_graph=True):
         '''
@@ -209,14 +228,19 @@ class Analysis:
                     print('No aggregation type given, using avg')
                     agg_type = 'avg'
 
-                suffix = {'median': 'med', 'random': 'rand'}.get(agg_type, agg_type)
-                agg_feature = f'{feature}_{suffix}'
-
                 agg = Aggregation(df_measurements=df_plot,
                                   outdir=self.outdir,
                                 aggregation_method=agg_type,
                                 features_to_include=[feature])
                 df_plot = agg.aggregate_data()
+
+                cols = self._statistics_columns(df_plot)
+                feats_found = [f for f,_,_ in cols]
+                if len(feats_found) != len(set(feats_found)):
+                    raise ValueError(f'>> Aggregation \'{agg_type}\' gives several statistics'
+                                     f'per feature. Use plot_type=\'agg\' to plot all.')
+
+                agg_feature = [c for f, s, c in cols if f == feature and s == agg_type][0]
 
                 fig, ax = plt.subplots()
                 fig.set_figheight(8)
@@ -224,12 +248,16 @@ class Analysis:
 
                 x_left = df_plot[agg_feature].min()
                 x_right = df_plot[agg_feature].max()
-                step=feature_histwidths[feature]
+                step=feature_histwidths.get(feature, '')
+                if step == '':
+                    kwargs = {}
+                else:
+                    kwargs = {'bins': np.arange(x_left, x_right, step)}
 
                 palatinate_colour = '#682860'
                 ax.hist(df_plot[agg_feature], rwidth=1, density=True,
-                        histtype='bar', bins=np.arange(x_left, x_right, step),
-                        color=palatinate_colour, alpha=0.5, label='')
+                        histtype='bar', color=palatinate_colour, alpha=0.5,
+                        label='', **kwargs)
                 sns.kdeplot(df_plot[agg_feature], color=palatinate_colour,
                             clip=(x_left, x_right), ax=ax)
                 ax.set_xlabel(FEATURE_LABELS[feature])
@@ -261,27 +289,28 @@ class Analysis:
                                 aggregation_method=agg_type,
                                 features_to_include=feat_cols)
                 df_plot = agg.aggregate_data()
-                new_feat_cols = [a.split('_')[0] for a in df_plot.columns if a not in non_feat_cols]
 
-                if 'arc' in new_feat_cols:
-                    new_feat_cols.remove('arc')
-                    new_feat_cols.append('arc_length')
+                cols = self._statistics_columns(df_plot)
+                feats_found = [f for f,_,_ in cols]
+                if len(feats_found) != len(set(feats_found)):
+                    raise ValueError(f'>> Aggregation \'{agg_type}\' gives several statistics'
+                                     f'per feature. Use plot_type=\'agg\' to plot all.')
 
-                lost_cols = [a for a in feat_cols if a not in new_feat_cols]
+                lost_cols = [a for a in feat_cols if a not in feats_found]
                 if lost_cols:
                     print(f'>> Lost feature columns {", ".join(lost_cols)} when aggregating, '
                           f'will not be included in the graph output')
 
-                if len(new_feat_cols) <= 9:
+                if len(feats_found) <= 9:
                     col_len = 3
-                elif len(new_feat_cols) <= 16:
+                elif len(feats_found) <= 16:
                     col_len = 4
                 else:
                     col_len = 5
 
-                row_len = math.ceil(len(new_feat_cols) / col_len)
+                row_len = math.ceil(len(feats_found) / col_len)
 
-                fig, axs = plt.subplots(row_len, col_len)
+                fig, axs = plt.subplots(row_len, col_len, squeeze=False)
                 fig.set_figheight(12)
                 fig.set_figwidth(12)
                 fig.suptitle(f'Histogram All Features Analysis: Aggregation Type={agg_type}')
@@ -289,7 +318,7 @@ class Analysis:
                                     wspace=0.27, hspace=0.25)
 
                 used_plots = []
-                for i, feat in enumerate(new_feat_cols):
+                for i, feat in enumerate(feats_found):
                     agg_feature = f'{feat}_{agg_type}'
                     row = math.floor(i / col_len)
                     col = i % col_len
@@ -297,12 +326,15 @@ class Analysis:
 
                     x_left = df_plot[agg_feature].min()
                     x_right = df_plot[agg_feature].max()
-                    step=feature_histwidths[feat]
+                    step=feature_histwidths.get(feature, '')
+                    if step == '':
+                        kwargs = {}
+                    else:
+                        kwargs = {'bins': np.arange(x_left, x_right, step)}
 
                     palatinate_colour = '#682860'
                     axs[row,col].hist(df_plot[agg_feature], rwidth=1, density=True, histtype='bar',
-                            bins=np.arange(x_left, x_right, step), color=palatinate_colour,
-                            alpha=0.5, label='')
+                            color=palatinate_colour, alpha=0.5, label='', **kwargs)
                     sns.kdeplot(df_plot[agg_feature], color=palatinate_colour,
                                 clip=(x_left, x_right), ax=axs[row,col])
                     axs[row,col].set_xlabel(FEATURE_LABELS[feat])
@@ -336,7 +368,7 @@ class Analysis:
 
                 row_len = math.ceil(len(agg_types) / col_len)
 
-                fig, axs = plt.subplots(row_len, col_len)
+                fig, axs = plt.subplots(row_len, col_len, squeeze=False)
                 fig.set_figheight(12)
                 fig.set_figwidth(12)
                 fig.suptitle(f'Histogram All Aggregation Analysis; Feature: '
@@ -353,12 +385,16 @@ class Analysis:
 
                     x_left = df_plot[agg_feature].min()
                     x_right = df_plot[agg_feature].max()
-                    step=feature_histwidths[feature]
+                    step=feature_histwidths.get(feature, '')
+                    if step == '':
+                        kwargs = {}
+                    else:
+                        kwargs = {'bins': np.arange(x_left, x_right, step)}
 
                     palatinate_colour = '#682860'
                     axs[row,col].hist(df_plot[agg_feature], rwidth=1, density=True,
-                                      histtype='bar', bins=np.arange(x_left, x_right, step),
-                                      color=palatinate_colour, alpha=0.5, label='')
+                                      histtype='bar', color=palatinate_colour,
+                                      alpha=0.5, label='', **kwargs)
                     sns.kdeplot(df_plot[agg_feature], color=palatinate_colour,
                                 clip=(x_left, x_right), ax=axs[row,col])
                     axs[row,col].set_xlabel(FEATURE_LABELS[feature])

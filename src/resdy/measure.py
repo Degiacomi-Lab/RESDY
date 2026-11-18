@@ -748,19 +748,32 @@ class Measure(object):
             'only_relaxed': self.only_relaxed,
             'require_relaxed': self.require_relaxed,
             'cache_policy': self.cache_policy,
-            'features': self.feature_settings,
-            'run_in_parallel': self.parallel,
-            'parallel_worker_timeout': self.parallel_timeout,
-            'num_cores_requested': self.num_cores,
-            'use_big_protein_mode': self.big_protein_mode,
+            'features': self.feature_settings
         }, default=str))
+
+
+    def execution_settings(self):
+        '''
+        Everything that defines how the measurement is run which do not change values themselves.
+
+        rtpye: dict
+        '''
+        return {'run_in_parallel': self.parallel,
+                'parallel_worker_timeout': self.parallel_timeout,
+                'num_cores_requested': self.num_cores,
+                'use_big_protein_mode': self.big_protein_mode,}
+
 
     def _write_settings(self):
         '''
         Write :meth:`measurement_settings` to MEASURE_SETTINGS_FILE in the output directory.
         '''
+        record = {}
+        record['measurements'] = self.measurement_settings()
+        record['execution'] = self.execution_settings()
         with open(os.path.join(self.outdir, MEASURE_SETTINGS_FILE), 'w') as fh:
-            json.dump(self.measurement_settings(), fh, indent=2)
+            json.dump(record, fh, indent=2)
+
 
     def _check_settings(self):
         '''
@@ -777,6 +790,7 @@ class Measure(object):
             return
         with open(path) as fh:
             previous = json.load(fh)
+        previous = previous['measurements']
         current = self.measurement_settings()
         if previous != current:
             changed = sorted(k for k in set(previous) | set(current)
@@ -784,6 +798,7 @@ class Measure(object):
             raise ValueError(f'>> The measurement being restarted was made with different '
                              f'settings ({", ".join(changed)} differ from {path}). Restart it '
                              f'with the settings recorded there, or start a new measurement.')
+
 
     def measure_data(self):
         '''
@@ -910,6 +925,24 @@ class Measure(object):
             handler.setLevel(logging.INFO)
             handler.setFormatter(formatter)
             self.logger.addHandler(handler)
+
+
+    def _log_frame(self, df_currentfile):
+        '''
+        Write a frame of measurements from a specific protein file to the measurement log file
+        showcasing all rows and columns.
+
+        :param df_currentfile: Dataframe containing the measurements for a specific protein file.
+        :type df_currentfile: Pandas DataFrame
+        '''
+        self._ensure_logger()
+        with pd.option_context('display.max_columns', None,
+                               'display.max_rows', None,
+                               'display.max_colwidth', None,
+                               'display.width', None,
+                               'max_seq_items', None):
+            self.logger.info(df_currentfile)
+            self.logger.info('-' * 74)
 
 
     def measure_dataframe(self):
@@ -1200,27 +1233,14 @@ class Measure(object):
                 for statement in terminal_out_statements:
                     print(statement)
 
-                if self.activate_log:
-                    self._ensure_logger()
-                    if df_currentfile.empty is False:
-                        pd.set_option('display.max_colwidth', None,
-                                      'display.width', None,
-                                      'max_seq_items', None,
-                                      "display.max_rows", None)
-                        try:
-                            self.logger.info(df_currentfile)
-                            self.logger.info('-------------------------------------------'
-                                             '-------------------------------')
-                        except Exception as e_log:
-                            if self.report_errors:
-                                self._report_error_to_file('logging', 'measure file parallel',
-                                                           str(e_log))
-                            print(f'Error in logging: {e_log}')
-
-                        pd.reset_option('display.max_colwidth')
-                        pd.reset_option('display.width')
-                        pd.reset_option('max_seq_items')
-                        pd.reset_option('display.max_rows')
+                if self.activate_log and not df_currentfile.empty:
+                    try:
+                        self._log_frame(df_currentfile)
+                    except Exception as e_log:
+                        if self.report_errors:
+                            self._report_error_to_file('logging', 'measure file parallel',
+                                                        str(e_log))
+                        print(f'Error in logging: {e_log}')
 
             if not df_currentfile.empty:
                 frames_df_list.append(df_currentfile)
@@ -1254,7 +1274,8 @@ class Measure(object):
         if self.PDB_only:
             return 'Function not callable.'
 
-        base_columns = ['Uniprot_Entry', 'PDB_Code', 'Method', 'Resolution', 'Chain', 'Resid', 'Source']
+        base_columns = ['Uniprot_Entry', 'PDB_Code', 'Method',
+                        'Resolution', 'Chain', 'Resid', 'Source']
         metadata_cols = [a for a in METADATA_COLUMNS if a not in base_columns]
         log_to_df = pd.DataFrame(columns=base_columns)
         log_path = os.path.join(self.outdir, log_path)
@@ -1275,7 +1296,11 @@ class Measure(object):
                 # check if it is a header line, check if doesn't start with number or -
                 if line[0].isalpha() or line[0] == ' ':
                     parts = line.split()
-                    print(parts, len(parts))
+                    if '...' in parts:
+                        raise ValueError(f'>> {log_path} was written with columns left out and '
+                                         f'so can\'t be properly recovered. Measure the dataset '
+                                         f'again.')
+
                     # check that columns have been written to the log file correctly
                     if columns_all_set:
                         continue
@@ -1647,28 +1672,15 @@ class Measure(object):
                 for statement in terminal_out_statements:
                     print(statement)
 
-                if self.activate_log:
-                    self._ensure_logger()
-                    if df_currentfile.empty is False:
-
-                        pd.set_option('display.max_colwidth', None,
-                                    'display.width', None,
-                                    'max_seq_items', None,
-                                    "display.max_rows", None)
-                        try:
-                            self.logger.info(df_currentfile)
-                            self.logger.info('--------------------------------------------------------------------------')
-                        except Exception as e_log:
-                            if self.report_errors:
-                                self._report_error_to_file('logging error', 
-                                                           'measure pdb only',
-                                                           str(e_log))
-                            print(f'Error in logging measurement: {str(e_log)}')
-
-                        pd.reset_option('display.max_colwidth')
-                        pd.reset_option('display.width')
-                        pd.reset_option('max_seq_items')
-                        pd.reset_option('display.max_rows')
+                if self.activate_log and not df_currentfile.empty:
+                    try:
+                        self._log_frame(df_currentfile)
+                    except Exception as e_log:
+                        if self.report_errors:
+                            self._report_error_to_file('logging error',
+                                                        'measure pdb only',
+                                                        str(e_log))
+                        print(f'Error in logging measurement: {str(e_log)}')
 
             if not df_currentfile.empty:
                 file_df_list.append(df_currentfile)

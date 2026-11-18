@@ -14,7 +14,8 @@ class Test_Protein(unittest.TestCase):
     def setUp(self):
         self.outdir = tempfile.mkdtemp(prefix='resdy_test_protein_')
         os.makedirs(self.outdir, exist_ok=True)
-        shutil.copyfile(os.path.join('demo', 'demo_input.csv'), os.path.join(self.outdir, 'demo_input.csv'))
+        shutil.copyfile(os.path.join('demo', 'demo_input.csv'), 
+                        os.path.join(self.outdir, 'demo_input.csv'))
         self.gap = 10
         self.parallel = False
         self.PDB_only = False
