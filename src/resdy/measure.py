@@ -988,13 +988,14 @@ class Measure(object):
                                 break
                             except mp.TimeoutError:
                                 pool.terminate()
-                                raise RuntimeError(
+                                print(
                                     f'A parallel measuring worker produced no result for '
                                     f'{self.parallel_timeout} s after {len(results)} of '
                                     f'{len(items)} structures, so it is treated as stalled and '
                                     f'the run was stopped. Either raise parallel_timeout if the '
                                     f'features requested are simply slow on these structures, or '
-                                    f'set parallel=False to measure in series.') from None
+                                    f'set parallel=False to measure in series.')
+                                return
 
                     df_parallel = pd.concat(results, ignore_index=True)
 

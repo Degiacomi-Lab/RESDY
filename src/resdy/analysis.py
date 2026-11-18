@@ -1122,7 +1122,8 @@ class Analysis:
         return df
 
 
-    def aggregate_data(self, agg_type='minmax', **kwargs):
+    def aggregate_data(self, agg_type='minmax',
+                       save_name="measures_aggregated.csv", **kwargs):
         '''
         Perform aggregation on the measures dataset that has been passed to the aggregation
         class. This calls the Aggregation class and performs the aggregation based on the
@@ -1131,26 +1132,32 @@ class Analysis:
         dataframe in analysis df_agg to be the output of the dataframe and also returns it.
         Unless otherwise set, features_to_include will be set to all features that are
         present in the measurements dataframe.
+
+        :param agg_type: the type of aggregation to be applied to the dataframe
+        :type agg_type: str
+        :param outname: the name of the csv file that the output is written to
+        :type outname: str
         '''
         agg_init_params = inspect.signature(Aggregation.__init__)
         agg_init_param_names = [a.name for a in agg_init_params.parameters.values()]
 
-        kwargs = {k:v for (k,v) in kwargs.items() if k in agg_init_param_names}
+        knonwn_kwargs = {k:v for (k,v) in kwargs.items() if k in agg_init_param_names}
         unknown_kwargs = [k for k,_ in kwargs.items() if k not in agg_init_param_names]
 
         if unknown_kwargs:
             raise ValueError(f'>> Values given as arguments were not recognised as inputs for '
                              f'aggregation: {', '.join(unknown_kwargs)}. Please check the input.')
 
-        if 'features_to_include' not in list(kwargs):
-            kwargs['features_to_include'] = [a for a in self.df.columns if
+        if 'features_to_include' not in list(knonwn_kwargs):
+            knonwn_kwargs['features_to_include'] = [a for a in self.df.columns if
                                              a not in non_feature_columns(self.df.columns)]
 
         agg = Aggregation(df_measurements=self.df,
                         outdir=self.outdir,
                         aggregation_method=agg_type,
-                        **kwargs)
+                        **knonwn_kwargs)
         self.df_agg = agg.aggregate_data()
+        agg.save_state(outname=save_name)
 
         return self.df_agg
 

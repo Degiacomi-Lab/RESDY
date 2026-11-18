@@ -364,7 +364,7 @@ class Viewer(object):
                             ),
 
                             dcc.RadioItems(
-                                ['Together', 'Seperate'],
+                                ['Together', 'Separate'],
                                 'Together',
                                 id='crossfilter-chain-split-type',
                                 labelStyle={'display': 'inline-block', 'marginTop': '5px'}
@@ -382,7 +382,7 @@ class Viewer(object):
                             ),
 
                             dcc.RadioItems(
-                                ['Together', 'Seperate'],
+                                ['Together', 'Separate'],
                                 'Together',
                                 id='crossfilter-resid-split-type',
                                 labelStyle={'display': 'inline-block', 'marginTop': '5px'}
@@ -946,10 +946,10 @@ class Viewer(object):
             elif chain_split == 'Together' and resid_split == 'Together':
                 fig = px.histogram(dff, x=feature, marginal='rug',
                                    color_discrete_sequence=['#682860'], nbins=nbins)
-            elif chain_split == 'Together' and resid_split == 'Seperate':
+            elif chain_split == 'Together' and resid_split == 'Separate':
                 fig = px.histogram(dff, x=feature, marginal='rug',
                                    nbins=nbins, color='Resid')
-            elif chain_split == 'Seperate' and resid_split == 'Together':
+            elif chain_split == 'Separate' and resid_split == 'Together':
                 if 'Chain' in dff.columns:
                     fig = px.histogram(dff, x=feature, marginal='rug',
                                         nbins=nbins, color='Chain')

@@ -168,6 +168,8 @@ class Test_Analysis(unittest.TestCase):
         self.assertTrue(any('_avg' in a for a in df_agg.columns))
         self.assertEqual(len(df_agg), len(df_agg.drop_duplicates(subset=['Uniprot_Entry',
                                                                          'Resid'])))
+        with self.assertRaises(ValueError):
+            self.A.aggregate_data(features=['propka', 'das', 'sasa'])
 
     def test_collate_metadata(self):
         df_collated = self.A.collate_metadata()

@@ -227,7 +227,8 @@ class Patcher():
                         sequence = seq_name)
 
             # get an automatic alignment (alignment.seg.ali)
-            a.auto_align()
+            overhang = len(seq_name) if seq_name else 50
+            a.auto_align(overhang = overhang)
 
         if not self.block_bulk_modeller_output:
             print(modeller_print_trap.getvalue())
