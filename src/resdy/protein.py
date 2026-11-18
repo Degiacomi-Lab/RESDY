@@ -235,11 +235,11 @@ class PDB(object):
         :type parallel_timeout: int
         :param nmr_conformer_selection: Option for the method for how to select the n models
             of the nmr conformers which are available from the structure. Available options are
-            'first' (take the first n from each protein up to max_nmr_conformers), 'all' (take
-            all possible structures ignoring anything set by max_nmr_conformers ,this the default),
-            'representative' (takes the representative if denoted in the pdb file REMARKS,
-            otherwise defaults to conformer 1) or list of ints (pass directly a list of integers
-            for which all possible integers up to the max_nmr_conformers will be taken).
+            'all' (take all possible structures up to max_nmr_conformers if this is set, this
+            the default), 'representative' (takes the representative if denoted in the pdb
+            file REMARKS, otherwise defaults to conformer 1) or list of ints (pass directly a
+            list of integers for which all possible integers up to the max_nmr_conformers will
+            be taken).
         :type nmr_conformer_selection: str, list
         :param rotamer_selection: Option to allow the user to select which of the rotamers
             (alternate locations) to keep during the curation process. Options are: 'all' (one
@@ -283,6 +283,8 @@ class PDB(object):
                                     else [resnames_of_interest])
         self.resnames_of_interest = list(resnames_of_interest)
 
+        if keep_modifications is None:
+            keep_modifications = ()
         if isinstance(keep_modifications, str):
             keep_modifications = ('all' if keep_modifications.strip().lower() == 'all'
                                   else (keep_modifications,))
@@ -362,12 +364,12 @@ class PDB(object):
                       f'({max_nmr_conformers}), taking all conformers as default.')
             self.max_nmr_conformers = None
 
-        if isinstance(nmr_conformer_selection, list):
+        if isinstance(nmr_conformer_selection, (list, tuple)):
             self.nmr_conformer_selection = [int(a) for a in nmr_conformer_selection if
                                             self.max_nmr_conformers is None or
                                             int(a) <= self.max_nmr_conformers]
         elif isinstance(nmr_conformer_selection, str):
-            if nmr_conformer_selection not in ['all', 'first', 'representative']:
+            if nmr_conformer_selection not in ['all', 'representative']:
                 print('>> Input given to nmr_conformer_selection is not an available option. '
                       'Available options are all, first, representative or pass a list of '
                       'integers. Setting to the default of \'all\'')
@@ -1422,6 +1424,7 @@ class PDB(object):
 
         res_insertion_codes = []
         modres_sites = {}
+        modres_names = set()
 
         for line in read_file:
 
@@ -1439,8 +1442,9 @@ class PDB(object):
             if line[:6] == 'MODRES':
                 chain = line[16]
                 res_num = line[18:22].strip()
-                mod_code = line[12:15]
+                mod_code = line[12:15].strip().upper()
                 norm_code = line[24:27]
+                modres_names.add(mod_code)
                 if self.keep_modifications == ():
                     modres_sites[chain + res_num] = norm_code
                 elif not self._keeps_modification(mod_code):
@@ -1500,9 +1504,10 @@ class PDB(object):
                 het_key = line[21] + line[22:26].strip()
 
                 if het_key not in modres_sites and het_key not in list_prev_mod_resids:
+                    res_name = line[17:20].strip().upper()
                     if self._keep_hetatm(line, element_col):
                         write_file.write(line)
-                    elif self._keeps_modification(line[17:20].strip().upper()):
+                    elif res_name in modres_names and self._keeps_modification(res_name):
                         line = line.replace('HETATM', 'ATOM  ')
                         write_file.write(line)
                     continue
@@ -1849,30 +1854,33 @@ class PDB(object):
 
                     elif re.search('ENDMDL', line):
                         selec_nmr_conf = self.nmr_conformer_selection
-                        max_conf = self.max_nmr_conformers
-                        keep_conf = (number in selec_nmr_conf if isinstance(selec_nmr_conf, list)
-                                     else number == rep_struc if selec_nmr_conf == 'representative'
-                                     else max_conf is None or number <= max_conf)
+                        max_confs = self.max_nmr_conformers
+
+                        if isinstance(selec_nmr_conf, list):
+                            keep_conf = number in selec_nmr_conf
+                        elif selec_nmr_conf == 'representative':
+                            keep_conf = number == rep_struc
+                        else:
+                            keep_conf = max_confs is None or number <= max_confs
+
                         f_write.write(line)
                         f_write.close()
                         if not keep_conf:
                             os.remove(path_rename)
 
-                        if isinstance(self.nmr_conformer_selection, list):
-                            if number in self.nmr_conformer_selection:
+                        if isinstance(selec_nmr_conf, list):
+                            if keep_conf:
                                 nmr_conf_list_written[number] = True
+                            finished = all(nmr_conf_list_written.values())
+                        elif selec_nmr_conf == 'representative':
+                            finished = number == rep_struc
+                        else:
+                            finished = max_confs is not None and number >= max_confs
 
-                            if all(nmr_conf_list_written.values()):
-                                break
-
-                        elif self.nmr_conformer_selection == 'first':
-                            if number > self.max_nmr_conformers:
-                                break
-
-                        elif self.nmr_conformer_selection == 'representative':
-                            if number == rep_struc:
-                                break
-
+                        if finished:
+                            f.close()
+                            os.remove(path)
+                            break
 
                         number += 1
 
