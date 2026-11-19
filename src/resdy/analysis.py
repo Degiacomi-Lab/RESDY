@@ -881,8 +881,8 @@ class Analysis:
             options based on optimal values of features and weightings applied.
         :rtype: pandas.DataFrame
         '''
-        # go over the weights to make sure the values are good and then matches the number of features
-        feat_weights = weights
+        # go over the weights, make sure the values are good, matches the number of features
+        feat_weights = list(weights) if isinstance(weights, list) else weights
         try:
             if isinstance(feat_weights, float) or isinstance(feat_weights, int):
                 if feat_weights == 0.5:
@@ -893,9 +893,9 @@ class Analysis:
                         feat_weights = [1/len(features)] * len(features)
 
                 elif len(features) == 2:
-                    print(f'>> 1 weight given, 2 features, assigning given weight ({feat_weights}) to '
-                          f'first feature ({features[0]}), second feature ({features[1]}) will '
-                          f'take {1-feat_weights} for weighting.')
+                    print(f'>> 1 weight given, 2 features, assigning given weight '
+                          f'({feat_weights}) to first feature ({features[0]}), second '
+                          f'feature ({features[1]}) will take {1-feat_weights} for weighting.')
                     feat_weights = [feat_weights, 1-feat_weights]
 
                 else:
@@ -1230,18 +1230,25 @@ class Analysis:
         :rtype: numpy arrays
         '''
         df_in = df_in.copy()
+        vector_prefixes = {'aev': 'AEV_',
+                           'evolution': 'EVL_'}
         key = ['Uniprot_Entry', 'Resid']
+
+        non_agg_print = '>> Data to convert to numpy array is not aggregated. Training ML ' \
+                        'models on data that is not aggregated may lead to inflated ' \
+                        'prediction metrics. Be careful splitting data downstream in models.'
 
         data_aggregated_bool = not df_in.duplicated(subset=key).any()
         if 'Source' in df_in.columns:
             data_agg_source_pool_bool = not df_in.duplicated(subset=key+['Source']).any()
         else:
-            data_agg_source_pool_bool = True
+            if len(df_in) != len(df_in.drop_duplicates(subset=key)):
+                data_agg_source_pool_bool = False
+            else:
+                data_agg_source_pool_bool = True
 
         if not data_aggregated_bool and not data_agg_source_pool_bool:
-            print('>> Data to convert to numpy array is not aggregated. Training ML models on '
-                  'data that is not aggregated may lead to inflated prediction metrics. Be careful'
-                  'splitting data downstream in models.')
+            print(non_agg_print)
 
         if output_goterms:
             UP = Uniprot(outdir=self.outdir)
@@ -1267,8 +1274,17 @@ class Analysis:
         meta_data = df_in[[a for a in metadata_cols if a != 'class']].reset_index(drop=True)
 
         X_all = df_in.drop(columns=metadata_cols)
-        unrequired_features = [a for a in X_all.columns if not
-                            any(a == f or a.startswith(f + '_') for f in self.features_to_analyse)]
+        wanted_cols = []
+        for col in X_all.columns:
+            for feat in self.features_to_analyse:
+                is_scalar = col == feat or col.startswith(feat + '_')
+                is_vector = False
+                if feat in vector_prefixes:
+                    is_vector = col.startswith(vector_prefixes[feat])
+                if is_scalar or is_vector:
+                    wanted_cols.append(col)
+                    break
+        unrequired_features = [a for a in X_all.columns if a not in wanted_cols]
         X_all = X_all.drop(columns=unrequired_features)
         feature_names = list(X_all.columns)
         X = X_all.to_numpy()
@@ -1447,5 +1463,5 @@ class Analysis:
 if __name__ == '__main__':
     df_test = pd.read_csv(f'data{os.sep}measures_CannData_all_12.05.25.csv')
     analysis = Analysis(df_test, outdir='result')
-    analysis.relative_best(feat_weights=0.5, features=['depth', 'sasa', 'phi', 'das'])
+    analysis.relative_best(weights=0.5, features=['depth', 'sasa', 'phi', 'das'])
     print(analysis.df_sub)

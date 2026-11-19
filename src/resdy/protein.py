@@ -254,8 +254,8 @@ class PDB(object):
             protein structure, this is done to ensure minimisation is able to occur on structures
             that are not the full protein. Options are 'charged' which will add any missing
             C-terminal OXT atoms such that all chains start with carboxylate and end with an amine.
-            'capped' (default) uses PDBFixer to cap with ACE and NME for every chain that is not a
-            full sequence within the protein.
+            'capped' (default) uses PDBFixer if this is available to patch the ends of the chains,
+            no extra capping residues are added at either ends.
         '''
 
         self.outdir = outdir
@@ -1224,20 +1224,6 @@ class PDB(object):
             raise Exception("Patching failed for all conformers")
 
         return largest_gap, align_details
-
-
-    def _rename_charged_termini(self, fname):
-        '''
-        Little script to change the capping atoms added with modeller to stop these being charged
-        which may not be the natural state for this protein unless it is at the true end of the
-        chain. To utilise minimisation on partial structures, capping atoms are needed and non-
-        charged capping atoms are more realistic for this purpose.
-        
-        :param fname: Name of the pdb file of interest to check the capping atoms and change to
-            non-charged if these aren't at the true terminus of the protein chain.
-        :type fname: str
-        '''
-        i = 1
 
 
     def _build_assembly(self, path, biomatrix, determined):

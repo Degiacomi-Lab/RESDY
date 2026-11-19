@@ -471,20 +471,31 @@ class Measure(object):
         d = M.data
         resname = d['resname'].astype(str).str.strip().to_numpy()
         name = d['name'].astype(str).str.strip().to_numpy()
+
         anchor = (np.isin(resname, self.aa_properties['non_modified_codes'])
                     & np.isin(name, self.aa_properties['atom_select_names_nonmod']))
         if self.include_mod:
             anchor |= (np.isin(resname, self.aa_properties['modified_codes'])
                         & np.isin(name, self.aa_properties['atom_select_names_modified']))
+
         protein = (PROTEIN_RESNAMES | set(self.aa_properties['non_modified_codes'])
                     | set(self.aa_properties['modified_codes']))
 
-        dist_modified = distance_to_modified(d['chain'].to_numpy(), resname,
-                                    d['atomtype'].to_numpy(), d['occupancy'].to_numpy(),
-                                    M.points, anchor, protein)
-        dist_termini = distance_to_nearest_termini(d['chain'].to_numpy(), resname,
-                                            d['atomtype'].to_numpy(), M.points, anchor,
-                                            d['resid'].to_numpy())
+        dist_modified = distance_to_modified(chain=d['chain'].to_numpy(),
+                                             resname=resname,
+                                             element=d['atomtype'].to_numpy(),
+                                             occupancy=d['occupancy'].to_numpy(),
+                                             xyz=M.points,
+                                             anchor=anchor,
+                                             protein_resnames=protein)
+
+        dist_termini = distance_to_nearest_termini(chain=d['chain'].to_numpy(),
+                                                   resname=resname,
+                                                   element=d['atomtype'].to_numpy(),
+                                                   xyz=M.points,
+                                                   anchor=anchor,
+                                                   resid=d['resid'].to_numpy(),
+                                                   protein_resnames=protein)
 
         idx = np.flatnonzero(anchor)
         out = {}
@@ -1428,15 +1439,38 @@ class Measure(object):
         :param col_name: Name of the column which the new data is from.
         :type col_name: str
         '''
+        if to_merge.empty:
+            return target
+
         to_merge = to_merge.reset_index(drop=True)
 
         if self.include_mod and 'Modified' not in to_merge.columns:
             raise KeyError(f'>> Running include modified but Modified column not '
                            f'present for feature: {col_name}')
 
-        merge_key = ['Chain', 'Resid', 'Modified'] if self.include_mod else ['Chain', 'Resid']
+        merge_key = ['Chain', 'Resid']
+        if self.include_mod:
+            merge_key.append('Modified')
+        if 'Anchor' in target.columns and 'Anchor' in to_merge.columns:
+            merge_key.append('Anchor')
 
-        if len(to_merge.drop_duplicates(subset=merge_key)) != len(to_merge):
+        wanted = []
+        for col in to_merge.columns:
+            is_feat = col == col_name or col in self.features
+            if is_feat and col not in merge_key and col not in target.columns:
+                wanted.append(col)
+        if not wanted:
+            raise KeyError(f'>> The table returned for feature {col_name} has no'
+                           f'column to add.')
+
+        to_merge = to_merge[merge_key + wanted].copy()
+        to_merge['Resid'] = to_merge['Resid'].astype(int)
+        if self.include_mod:
+            to_merge['Modified'] = to_merge['Modified'].astype(bool)
+
+        repeated = to_merge.duplicated(subset=merge_key, keep=False)
+        if repeated.any():
+            n_keys = len(to_merge[repeated].drop_duplicates(subset=merge_key))
             out_print = (f'{col_name}: {to_merge.drop_duplicates(subset=merge_key)} rows on the '
                          f'new feature dataframe match  {len(to_merge)} rows on the dataframe to '
                          f'merge into. An insertion code has been not managed properly, no guess '
@@ -1445,8 +1479,9 @@ class Measure(object):
                 self._report_error_to_file('ambiguous resid insertion key in combining measurse dataframes',
                                             col_name, out_print)
             print('>> ' + out_print)
+            to_merge = to_merge[~repeated]
 
-        target = target.merge(to_merge, on=merge_key)
+        target = target.merge(to_merge, on=merge_key, how='left', validate='many_to_one')
 
         return target
 

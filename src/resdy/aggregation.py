@@ -292,7 +292,8 @@ class Aggregation:
             if bad_feat in self.df_measurements.columns:
                 self._remove_bad_data(feature=bad_feat, lower=feat_low, upper=feat_up)
         df_stats = self._calculate_statistics()
-        not_cols = self.res_key + ['num_structures', 'class']
+        evl_cols = [c for c in df_stats.columns if c.startswith('EVL_')]
+        not_cols = self.res_key + ['num_structures', 'class'] + evl_cols
 
         match self.aggregation_method:
 
@@ -532,6 +533,8 @@ class Aggregation:
             self.features_to_include = []
             return pd.DataFrame(columns=cols_key)
 
+        df['struc_code'] = df['PDB_Code'].str.replace('_relaxed', '', regex=False)
+
         grouped = df.groupby(self.res_key, sort=True)
         group_id = grouped.ngroup().to_numpy()
         # residues with a missing key belong to no group
@@ -615,7 +618,7 @@ class Aggregation:
                 data[feature + '_range'] = data[feature + '_max'] - data[feature + '_min']
                 data[feature + '_rand'] = df[feature].to_numpy()[rand_rows]
 
-        data['num_structures'] = grouped['PDB_Code'].nunique().to_numpy()
+        data['num_structures'] = grouped['struc_code'].nunique().to_numpy()
 
         df_stats = pd.DataFrame(data)
 
