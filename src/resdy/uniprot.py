@@ -9,7 +9,6 @@ import requests
 from requests.adapters import HTTPAdapter, Retry
 import pandas as pd
 import numpy as np
-from multiprocessing import cpu_count
 
 #: RCSB GraphQL endpoint, and the query returning the organisms of every polymer entity of an
 #: entry together with the UNIPROT codes each entity maps to.
@@ -382,7 +381,9 @@ class Uniprot(object):
         self._fetch_all_uniprot_info(multi_prot_sets['uniprot_code'],
                                      multi_prot_sets['pdb_code'])
 
-        self.df = self.df.drop_duplicates().sort_values(by='Uniprot_Entry').reset_index(drop=True)
+        self.df = self.df.drop_duplicates()
+        self.df = self.df.sort_values(by='Uniprot_Entry')
+        self.df = self.df.reset_index(drop=True)
 
 
     def _fetch_all_uniprot_info(self, uniprot_codes, pdb_codes):
@@ -564,12 +565,14 @@ class Uniprot(object):
                         if GO_code not in self.GO_dict.keys():
                             self.GO_dict[GO_code] = [uniprot_code]
                         else:
-                            self.GO_dict[GO_code].append(uniprot_code)
+                            if uniprot_code not in self.GO_dict[GO_code]:
+                                self.GO_dict[GO_code].append(uniprot_code)
 
                         if uniprot_code not in self.uniprot_to_GO.keys():
                             self.uniprot_to_GO[uniprot_code] = [GO_code]
                         else:
-                            self.uniprot_to_GO[uniprot_code].append(GO_code)
+                            if GO_code not in self.uniprot_to_GO[uniprot_code]:
+                                self.uniprot_to_GO[uniprot_code].append(GO_code)
 
                         if GO_word not in self.name_to_code.keys():
                             self.name_to_code[GO_word] = GO_code

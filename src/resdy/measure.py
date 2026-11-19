@@ -177,14 +177,14 @@ class Measure(object):
             available will be used. Otherwise it will try and use the number of cores given
             if this is possible.
         :type num_cores: int
-        :param parallel_timeout: Seconds a single structure may take in a parallel worker
-            before the run is treated as stalled. The timeout is on the wait for the next
-            result rather than on the run as a whole, so a long measurement campaign is not
-            interrupted as long as it keeps producing results. A worker that stops making
-            progress raises a RuntimeError instead of blocking the run forever, which is what
-            a bare ``Pool`` does when a worker deadlocks or is killed. Raise it for features
-            that are slow per structure, or set it to None to wait indefinitely. Ignored when
-            not running in parallel.
+        :param parallel_timeout: Seconds a set of structures for a given Uniprot Code may
+            take in a parallel worker before the run is treated as stalled. The timeout is
+            on the wait for the next result rather than on the run as a whole, so a long
+            measurement campaign is not interrupted as long as it keeps producing results.
+            A worker that stops making progress raises a RuntimeError instead of blocking
+            the run forever, which is what a bare ``Pool`` does when a worker deadlocks or
+            is killed. Raise it for features that are slow per structure, or set it to None
+            to wait indefinitely. Ignored when not running in parallel.
         :type parallel_timeout: int, float, None
         :param big_protein_mode: Toggleable option to help machines cope with measuring features
             for many large proteins at the same time which would all need to be loaded into memory.
@@ -208,6 +208,8 @@ class Measure(object):
             takes that output whatever its age.
         :type cache_policy: str
         '''
+        self.outdir = outdir
+        os.makedirs(outdir, exist_ok=True)
 
         self.activate_log = False
         if activate_log:
@@ -224,8 +226,6 @@ class Measure(object):
 
             self.logger.addHandler(handler)
 
-        self.outdir = outdir
-        os.makedirs(outdir, exist_ok=True)
         self.df_input = df_input
         if struc_dir == '' or struc_dir is None:
             self.folder = os.path.join(outdir, "curated")
@@ -559,7 +559,8 @@ class Measure(object):
                         frustration_added = True
                 except Exception as e_frust:
                     self.features.remove(m)
-                    print(f'>> Failed to add frustration/density for features calculation list; error: {str(e_frust)}')
+                    print(f'>> Failed to add frustration/density for features calculation '
+                          f'list; error: {str(e_frust)}')
             elif m == 'melodia':
                 try:
                     structure = STRUCTURE(melodia_features=['all'],
@@ -570,24 +571,29 @@ class Measure(object):
                     self.feature_settings['melodia'] = _resolved_settings(
                         STRUCTURE, {'melodia_features': ['all']})
                     melodia_added = True
-                    self.features += ['curvature', 'writhing', 'torsion', 'arc_length', 'phi', 'psi']
+                    self.features += ['curvature', 'writhing', 'torsion',
+                                      'arc_length', 'phi', 'psi']
                     self.features.remove('melodia')
                 except Exception as e_struc:
                     self.features.remove(m)
-                    print(f'>> Failed to add melodia for features calculation list; error: {str(e_struc)}')
+                    print(f'>> Failed to add melodia for features calculation '
+                          f'list; error: {str(e_struc)}')
             elif m in ['curvature', 'writhing', 'torsion', 'arc_length', 'phi', 'psi']:
                 melodia_features += [m]
             else:
                 if m.upper() in globals().keys():
                     cls_dets = globals()[m.upper()]
-                    if not (inspect.isclass(cls_dets) and callable(getattr(cls_dets, 'calculate', None))):
+                    if not (inspect.isclass(cls_dets) and
+                            callable(getattr(cls_dets, 'calculate', None))):
                         self.features.remove(m)
                         print(f'>> Feature class {m} has no callable attribute called calculate()'
                               f', so {m} cannot be measured, please ensure the feature class has a'
                               f'calculate() function. This feature has been removed from the list '
                               f'to calculate.')
                         continue
-                    if inspect.isclass(cls_dets) and hasattr(cls_dets, 'calculate') and callable(getattr(cls_dets, 'calculate')):
+                    if (inspect.isclass(cls_dets) and
+                        hasattr(cls_dets, 'calculate') and
+                        callable(getattr(cls_dets, 'calculate'))):
                         try:
                             tmp_name = m.lower()
                             kwargs = features_dict.get(m, {})
@@ -612,26 +618,33 @@ class Measure(object):
                         except TypeError as e_args:
                             accepted_args = sorted(inspect.signature(cls_dets).parameters)
                             print(f'>> {m} does not accept one of the arguments given in '
-                                  f'features_dict with error {str(e_args)}. It accepts: {accepted_args}'
-                                  f'. {m} has been removed from features to calculate.')
+                                  f'features_dict with error {str(e_args)}. It accepts: '
+                                  f'{accepted_args}. {m} has been removed from features '
+                                  f'to calculate.')
                             if self.report_errors:
-                                self._report_error_to_file('Setup measures: custom measure failed to be added due to problem in the arguments passed',
-                                                           'setup', f'Custom measure {m} failed to be added')
+                                self._report_error_to_file('Setup measures: custom measure failed to be added '
+                                                           'due to problem in the arguments passed',
+                                                           'setup',
+                                                           f'Custom measure {m} failed to be added')
                             self.features.remove(m)
                             continue
                         except Exception as e_report:
                             if self.report_errors:
                                 self._report_error_to_file('Setup measures: custom measure failed to be added',
-                                                           'setup', f'Custom measure {m} failed to be added')
+                                                           'setup',
+                                                           f'Custom measure {m} failed to be added')
                             self.features.remove(m)
-                            print(f'Failed to add measure feature {m}, please check new scripts follow the template correctly. Error: {str(e_report)}')
+                            print(f'Failed to add measure feature {m}, please check new scripts '
+                                  f'follow the template correctly. Error: {str(e_report)}')
                             continue
                 else:
                     if self.report_errors:
-                        self._report_error_to_file('Setup measures: measure unknown', 'setup', f'Measure {m} unknown')
+                        self._report_error_to_file('Setup measures: measure unknown',
+                                                   'setup', f'Measure {m} unknown')
                     self.features.remove(m)
-                    print(f'>> Measure {m} unknown and could not load in, removed this from features to calculate'
-                          f'Available features: {sorted(a for a in globals() if a.isupper())}')
+                    print(f'>> Measure {m} unknown and could not load in, removed this '
+                          f'from features to calculate. Available features: '
+                          f'{sorted(a for a in globals() if a.isupper())}')
 
         if not melodia_added and melodia_features:
             try:
@@ -647,7 +660,8 @@ class Measure(object):
                 for feat in melodia_features:
                     if feat in self.features:
                         self.features.remove(feat)
-                print(f'>> Failed to add melodia for features calculation list; error: {str(e_melodia)}')
+                print(f'>> Failed to add melodia for features calculation '
+                      f'list; error: {str(e_melodia)}')
 
 
     def _setup_aa_properties(self, res_details):
@@ -1065,6 +1079,7 @@ class Measure(object):
 
                 if not cpu_measurements and not gpu_measurements:
                     print('>> No measurements are registered, nothing to calculate')
+                    return pd.DataFrame(columns=base_cols)
 
                 self.measures = cpu_measurements + gpu_measurements
 
@@ -1079,7 +1094,12 @@ class Measure(object):
                 self.df = df_measures
 
         try:
-            self.df.drop_duplicates(subset=None, keep='first', inplace=True, ignore_index=True)
+            key_cols = ['PDB_Code', 'Chain', 'Resid']
+            for opt_col in ['Modified', 'Anchor']:
+                if opt_col in self.df.columns:
+                    key_cols.append(opt_col)
+            self.df.drop_duplicates(subset=key_cols, keep='first',
+                                    inplace=True, ignore_index=True)
             print('\n>> Removed duplicates from measurement dataframe.')
         except Exception as e_dups:
             print(f'\n>> Failed to remove duplicates from measurement dataframe: {str(e_dups)}')
@@ -1574,6 +1594,7 @@ class Measure(object):
 
             if not cpu_measurements and not gpu_measurements:
                 print('>> No measurements are registered, nothing to calculate')
+                return pd.DataFrame(columns=base_cols)
 
             self.measures = cpu_measurements + gpu_measurements
 
@@ -1582,7 +1603,12 @@ class Measure(object):
                 self.df = pd.concat(frames, ignore_index=True).reset_index(drop=True)
 
         try:
-            self.df.drop_duplicates(subset=None, keep='first', inplace=True, ignore_index=True)
+            key_cols = ['PDB_Code', 'Chain', 'Resid']
+            for opt_col in ['Modified', 'Anchor']:
+                if opt_col in self.df.columns:
+                    key_cols.append(opt_col)
+            self.df.drop_duplicates(subset=key_cols, keep='first',
+                                    inplace=True, ignore_index=True)
             print('\n>> Removed duplicates from measurement dataframe.')
         except Exception as e_du:
             print(f'\n>> Failed to remove duplicates from measurement dataframe: {str(e_du)}')
@@ -1862,9 +1888,7 @@ class Measure(object):
 
         test_lines = 0
         columns_all_set = False
-        potential_col_names = {'1': 'propka', '2': 'pkaANI', '3': 'sasa',
-                               '4': 'depth', '5': 'aev', '6': 'das',
-                               '7': 'Other'}
+        potential_col_names = {str(i+1): m for i,m in enumerate(ALL_FEATURES)}
         with open(log_path, "rb") as f:
             num_lines = sum(1 for _ in f)
         curr_line = 0

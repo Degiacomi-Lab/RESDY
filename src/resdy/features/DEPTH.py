@@ -96,11 +96,14 @@ class DEPTH():
 
             if self.include_modified:
                 idx_nz = M.atomselect('*',
-                                      (self.aa_properties['non_modified_codes'] + self.aa_properties['modified_codes']),
+                                      (self.aa_properties['non_modified_codes'] +
+                                       self.aa_properties['modified_codes']),
                                       self.aa_properties['atom_select_names_modified'],
                                       use_resname=True, get_index=True)[1]
-                # due to wider selection criteria, possible to get more than 1 hit per residue of interest, remove duplicates
-                key_res_chain = zip(list(M.data['resid'].values[idx_nz]), list(M.data['chain'].values[idx_nz]))
+                # due to wider selection criteria, possible to get more than 1 hit per
+                # residue of interest, remove duplicates
+                key_res_chain = zip(list(M.data['resid'].values[idx_nz]),
+                                    list(M.data['chain'].values[idx_nz]))
                 pairs_seen, keep_pos = set(), []
                 for pair, pos in zip(key_res_chain, range(len(idx_nz))):
                     if pair not in pairs_seen:
@@ -116,18 +119,22 @@ class DEPTH():
 
             lys_res_nums = list(M.data['resid'][idx_nz])
             list_chains = list(M.data['chain'][idx_nz])
-            list_modified = list(a in self.aa_properties['modified_codes'] for a in list(M.data['resname'][idx_nz]))
+            list_modified = list(a in self.aa_properties['modified_codes'] for
+                                 a in list(M.data['resname'][idx_nz]))
         except Exception as e:
-            if self.record_errors: report_error_to_file('Depth 1', path, str(e), self.error_filename)
-            raise Exception(f">> DEPTH error: could not find NZ atoms within atomic structure - {e}")
+            if self.record_errors:
+                report_error_to_file('Depth 1', path, str(e), self.error_filename)
+            raise Exception(f'>> DEPTH error: could not find NZ atoms '
+                            f'within atomic structure - {e}')
 
         try:
             parser = self.PDBParser()
             structure = parser.get_structure('structure', path)
             surface = self.get_surface(structure[0])
         except Exception as e:
-            if self.record_errors: report_error_to_file('Depth 2', path, str(e), self.error_filename)
-            raise Exception(f">> DEPTH error: could not get biopython structure - {e}")
+            if self.record_errors:
+                report_error_to_file('Depth 2', path, str(e), self.error_filename)
+            raise Exception(f'>> DEPTH error: could not get biopython structure - {e}')
 
         depth_results = []
         for i, idx in enumerate(idx_nz):
@@ -144,7 +151,8 @@ class DEPTH():
                 depth_results.append(rd)
             except Exception as e:
                 depth_results.append(np.nan)
-                if self.record_errors: report_error_to_file('Depth 3', path, str(e), self.error_filename)
+                if self.record_errors:
+                    report_error_to_file('Depth 3', path, str(e), self.error_filename)
                 print(f'>> Failed to obtain depth for resid at position: Chain: {mychain}, '
                       f'Resid Num: {myres}; Setting to NaN; error: {str(e)}')
 
@@ -156,8 +164,10 @@ class DEPTH():
             df_depth['depth'] = depth_results
             if self.include_modified: df_depth['Modified'] = list_modified
         except Exception as e:
-            if self.record_errors: report_error_to_file('Depth 4', path, str(e), self.error_filename)
-            print(f'Depth Calculation: 4 - Failed to create datafame to append to the overall dataframe: {e}')
+            if self.record_errors:
+                report_error_to_file('Depth 4', path, str(e), self.error_filename)
+            print(f'Depth Calculation: 4 - Failed to create datafame to '
+                  f'append to the overall dataframe: {e}')
         return df_depth
 
 if __name__ == '__main__':

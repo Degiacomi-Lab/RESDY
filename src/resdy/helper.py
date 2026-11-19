@@ -184,7 +184,6 @@ def sort_residue_key(df, include_chain=False):
     return [k for k in key if k in df.columns]
 
 
-@staticmethod
 def parallel_context():
     '''
     Return the multiprocessing context the worker pool is built from. This function is used

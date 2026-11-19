@@ -1167,7 +1167,7 @@ class PDB(object):
                 if self.minimise_termini == 'capped' and PDBFIXER_AVAILABLE:
                     self.add_missing_capping_atoms(pdb_path=f)
 
-                P = Patcher()
+                P = Patcher(block_bulk_modeller_output=block_bulk_modeller_output)
                 fname, largest_gap, geometry = P.curate(
                     f, fasta_loc, outdir=self.curated_dir,
                     gap=self.gap, include_hetatm=self.include_hetatm)
@@ -1411,6 +1411,7 @@ class PDB(object):
         res_insertion_codes = []
         modres_sites = {}
         modres_names = set()
+        mod_remove_printed = []
 
         for line in read_file:
 
@@ -1443,25 +1444,33 @@ class PDB(object):
             if not self._keeps_modification('MSE'):
                 # replace selenomethionine with methionine
                 if line[:6] in ('ATOM  ', 'HETATM') and line[17:20] == 'MSE':
-                    print(f'>> MSE found in structure at chain: {line[21]}; '
-                          f'resid {line[22:26].strip()}, removing...')
+                    if (line[21], line[22:26].strip()) not in mod_remove_printed:
+                        print(f'>> MSE found in structure at chain: {line[21]}; '
+                            f'resid {line[22:26].strip()}, removing...')
+                    else:
+                        mod_remove_printed.append((line[21], line[22:26].strip()))
                     line = 'ATOM  ' + selenium_to_sulfur(line, 'MET', 'SD')[6:]
                     test_mse = True
 
             if not self._keeps_modification('SEC'):
                 # replace selenocysteine with cysteine
                 if line[:6] in ('ATOM  ', 'HETATM') and line[17:20] == 'SEC':
-                    print(f'>> SEC found in structure at chain: {line[21]}; '
-                          f'resid {line[22:26].strip()}, removing...')
+                    if (line[21], line[22:26].strip()) not in mod_remove_printed:
+                        print(f'>> SEC found in structure at chain: {line[21]}; '
+                            f'resid {line[22:26].strip()}, removing...')
+                    else:
+                        mod_remove_printed.append((line[21], line[22:26].strip()))
                     line = selenium_to_sulfur(line, 'CYS', 'SG')
                     test_sec = True
 
             if not self._keeps_modification('KCX'):
                 #transform carboxylated lysine into a normal lysine
                 if line[17:20] == 'KCX':
-
-                    print(f'>> KCX found in structure at chain: {line[21]}; '
-                          f'resid {line[22:26].strip()}, removing...')
+                    if (line[21], line[22:26].strip()) not in mod_remove_printed:
+                        print(f'>> KCX found in structure at chain: {line[21]}; '
+                            f'resid {line[22:26].strip()}, removing...')
+                    else:
+                        mod_remove_printed.append((line[21], line[22:26].strip()))
 
                     if line[12:16].strip() in ['CX', 'OQ1', 'OQ2']:
                         continue
@@ -1519,8 +1528,11 @@ class PDB(object):
                 old_mod_aa_code = line[17:20]
 
                 if not self._keeps_modification(old_mod_aa_code):
-                    print(f'>> {old_mod_aa_code} found in structure at chain: {line[21]}; '
-                          f'resid {line[22:26].strip()}, removing...')
+                    if (line[21], line[22:26].strip()) not in mod_remove_printed:
+                        print(f'>> {old_mod_aa_code} found in structure at chain: {line[21]}; '
+                            f'resid {line[22:26].strip()}, removing...')
+                    else:
+                        mod_remove_printed.append((line[21], line[22:26].strip()))
                     parent_aa_code = modres_sites[(line[21] + line[22:26].strip())].strip().upper()
                     if parent_aa_code in STANDARD_RESIDUES:
                         line = line.replace('HETATM', 'ATOM  ').replace(old_mod_aa_code,

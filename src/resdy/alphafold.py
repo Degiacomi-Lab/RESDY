@@ -105,7 +105,7 @@ def find_af_plddt(af_code_full, outfolder='result', resnames=['LYS']):
 
     except Exception as e:
         print(f'Failed to obtain PLDDT data for {af_code_full}; error: {e}')
-        dict_plddt = {('', ''): f'Error {str(e)}'}
+        dict_plddt = {'': f'Error {str(e)}'}
 
     plddt_out = {af_code_full: dict_plddt}
 
@@ -145,6 +145,7 @@ def report_af_plddt(outfolder='result'):
 
     plddt_out_file = open(plddt_file_path, 'a', newline='')
     plddt_writer = csv.DictWriter(plddt_out_file, fieldnames=cols)
+    rows = []
     for file in plddt_json_files:
         f_p = os.path.join(outfolder, 'curated', file)
         if os.path.isfile(f_p):
@@ -161,15 +162,18 @@ def report_af_plddt(outfolder='result'):
                 else:
                     chain = ''
                     resid = ''
-                plddt_writer.writerow({'PDB_Code': af_code,
-                                    'Chain': chain,
-                                    'Resid': resid,
-                                    'PLDDT': plddt})
+                rows.append({'PDB_Code': af_code,
+                            'Chain': chain,
+                            'Resid': resid,
+                            'PLDDT': plddt})
 
-    df_plddt = pd.read_csv(plddt_file_path)
+    df_plddt = pd.DataFrame(rows, columns=cols)
+
     if len(df_plddt.drop_duplicates()) != len(df_plddt):
         print('>> Duplicates found in the PLDDT report entries, keeping the newest entries.')
         df_plddt = df_plddt.drop_duplicates(keep='last')
+
+    df_plddt.to_csv(plddt_file_path, index=False)
 
     plddt_out_file.close()
 
