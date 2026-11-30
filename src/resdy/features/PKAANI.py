@@ -16,7 +16,8 @@ class PKAANI():
     SUPPORTED_RESIDUES = {'ASP', 'GLU', 'HIS', 'LYS', 'TYR'}
 
     #: Why the feature is unavailable, quoted back to the user when it is dropped.
-    UNSUPPORTED_REASON = ('pKa-ANI ships trained models only for ASP, GLU, HIS, LYS and TYR')
+    UNSUPPORTED_REASON = ('pKa-ANI ships trained models only for '
+                          'ASP, GLU, HIS, LYS and TYR')
 
     def __init__(self, include_modified=False,
                  aa_properties = {'non_modified_codes': ['LYS', 'LYSN'],
@@ -78,21 +79,27 @@ class PKAANI():
         test_path = pdb_path + '_pka.log'
         if not os.path.isfile(test_path):
             try:
-                _ = subprocess.run(['pkaani', '-i', path])
+                _ = subprocess.run(['pkaani', '-i', path], check=True)
             except Exception as e:
                 print(e)
                 if "[Errno 2] No such file or directory: 'pkaani'" == str(e):
-                    if self.record_errors: report_error_to_file('pkaANI 1a', path, str(e), self.error_filename)
-                    raise Exception(f'Error: Failed to obtain pkaANI data: {e}. Is pkaANI installed correctly? If so, reload environment and try again.')
+                    if self.record_errors:
+                        report_error_to_file('pkaANI 1a', path, str(e), self.error_filename)
+                    raise Exception(f'Error: Failed to obtain pkaANI data: {e}. Is pkaANI '
+                                    f'installed correctly? If so, reload environment and '
+                                    f'try again.')
                 else:
-                    if self.record_errors: report_error_to_file('pkaANI 1b', path, str(e), self.error_filename)
-                    raise Exception(f"Failed to obtain pkaANI data through running pkaANI, error: {e}")
+                    if self.record_errors:
+                        report_error_to_file('pkaANI 1b', path, str(e), self.error_filename)
+                    raise Exception(f'Failed to obtain pkaANI data through running pkaANI, '
+                                    f'error: {e}')
 
         try:
             log_file = pdb_path + '_pka.log'
             propres = open(log_file)
         except Exception as e:
-            if self.record_errors: report_error_to_file('pkaANI 2', path, str(e), self.error_filename)
+            if self.record_errors:
+                report_error_to_file('pkaANI 2', path, str(e), self.error_filename)
             raise Exception(f'Failed to find pkaANI log file: {e}') from e
 
         res_interest_resids = []
@@ -111,8 +118,10 @@ class PKAANI():
             propres.close()
         except Exception as e:
             propres.close()
-            if self.record_errors: report_error_to_file('pkaANI 3', path, str(e), self.error_filename)
-            raise Exception(f'Failure parsing pkaANI log file for: {code_for_df}_pka.log. {e}') from e
+            if self.record_errors:
+                report_error_to_file('pkaANI 3', path, str(e), self.error_filename)
+            raise Exception(f'Failure parsing pkaANI log file for: '
+                            f'{code_for_df}_pka.log. {e}') from e
 
         try:
             df_pkaani = pd.DataFrame({'Resid':res_interest_resids,
@@ -121,15 +130,16 @@ class PKAANI():
 
             df_pkaani.sort_values(by=['pkaANI'], inplace=True)
             df_pkaani = df_pkaani.dropna()
-            df_pkaani = df_pkaani.drop_duplicates(subset=None, keep='first', inplace=False, ignore_index=True)
+            df_pkaani = df_pkaani.drop_duplicates(subset=None, keep='first',
+                                                  inplace=False, ignore_index=True)
         except Exception as e:
-            if self.record_errors: report_error_to_file('pkaANI 4', path, str(e), self.error_filename)
+            if self.record_errors:
+                report_error_to_file('pkaANI 4', path, str(e), self.error_filename)
             raise Exception(f'Failed to construct pkaANI dataframe, error: {e}') from e
 
         return df_pkaani
 
 
 if __name__ == '__main__':
-    P = PKAANI(outdir='result',
-              include_modified=False)
+    P = PKAANI(include_modified=False)
     print(P.calculate(path=f'result{os.sep}curated{os.sep}1UBQ-alt-1.pdb'))

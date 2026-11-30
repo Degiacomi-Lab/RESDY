@@ -250,8 +250,10 @@ class RMSF():
             list_modified = list(a in self.aa_properties['modified_codes'] for a in
                                  list(M.get_subset(idx_n_res_interest).data['resname']))
 
-            df_rmsf = (M.data.loc[idx_n_res_interest, ['chain', 'resid']]
-                       .rename(columns={'chain': 'Chain', 'resid': 'Resid'})
+            df_rmsf = (M.data.loc[idx_n_res_interest, ['chain', 'resid', 'name']]
+                       .rename(columns={'chain': 'Chain',
+                                        'name': 'Anchor',
+                                        'resid': 'Resid'})
                        .reset_index(drop=True))
 
             if self.include_modified:
@@ -262,7 +264,7 @@ class RMSF():
                 report_error_to_file('RMSF 1', path, str(e), self.error_filename)
             print(f'RMSF Calculation 1: Failed to find other protein structures and get '
                   f'reference for uniprot: {path}, error: {e}')
-            return pd.DataFrame(columns=['Chain', 'Resid', 'rmsf'])
+            return pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'rmsf'])
 
         try:
             # the ensemble: the files considered whose CA table is that of the file given
@@ -335,11 +337,12 @@ class RMSF():
             if self.record_errors:
                 report_error_to_file('RMSF 2', path, str(e), self.error_filename)
             print(f'RMSF Calculation 2: Failed to calculate RMSF for uniprot: {path}, error: {e}')
-            return pd.DataFrame(columns=['Chain', 'Resid', 'rmsf'])
+            return pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'rmsf'])
 
         df_rmsf = df_rmsf.reset_index(drop=True).rename(columns={'resid': 'Resid',
                                                                  'chain': 'Chain'})
         _ENSEMBLE_RESULTS[ensemble_key] = (df_rmsf, single_structure)
+
         return df_rmsf.copy()
 
 

@@ -87,7 +87,8 @@ class SECONDARYSTRUCTURE():
                         '-': 8,
                         'C': 9}
 
-        # 1: Load in the structure and locate all the NZ atoms within the lysines, calculate the list of chains and list of resids to go with this
+        # 1: Load in the structure and locate all the NZ atoms within the lysines,
+        # calculate the list of chains and list of resids to go with this.
         try:
             #create temporary pdb file with headers to satisfy dssp
             tmp_file_name = path
@@ -96,7 +97,8 @@ class SECONDARYSTRUCTURE():
 
             if not orig_lines[0].startswith('HEADER'):
                 orig_lines.insert(0, f"HEADER    TEMPORARY                               "
-                                f"{datetime.today().strftime('%d-%m-%Y')}  {os.path.basename(path)[0]}\n")
+                                f"{datetime.today().strftime('%d-%m-%Y')}  "
+                                f"{os.path.basename(path)[0]}\n")
 
                 tmp_file_name = f"{os.path.splitext(path)[0]}_tmpdssp.pdb"
                 with open(file=tmp_file_name, mode='w') as new_pdb:
@@ -116,16 +118,18 @@ class SECONDARYSTRUCTURE():
                                     'LYSN': 'K', 'ASH': 'D', 'GLH': 'E', 'CYX': 'C'}
 
             if self.include_modified:
-                expected_letters = {protein_letters_dict.get(c.upper(), 'X') for c in 
+                expected_letters = {protein_letters_dict.get(c.upper(), 'X') for c in
                                     (self.aa_properties['non_modified_codes'] + self.aa_properties['modified_codes'])}
             else:
-                expected_letters = {protein_letters_dict.get(c.upper(), 'X') for c in 
+                expected_letters = {protein_letters_dict.get(c.upper(), 'X') for c in
                                     (self.aa_properties['non_modified_codes'])}
 
             #run analysis
             M = bb.Molecule()
             M.import_pdb(tmp_file_name, include_hetatm=True)
-            M = M.get_subset(indices=M.atomselect('*', '*', 'CA', use_resname=True, get_index=True)[1])
+            M = M.get_subset(indices=M.atomselect('*', '*', 'CA',
+                                                  use_resname=True,
+                                                  get_index=True)[1])
 
             p = PDBParser()
             struc = p.get_structure(id=os.path.basename(tmp_file_name), file=tmp_file_name)
@@ -138,14 +142,15 @@ class SECONDARYSTRUCTURE():
                 sequence += dssp[a_key][1]
                 sec_structure_eight_bit += dssp[a_key][2]
 
-            df_ss = M.data[['resname', 'chain', 'resid']]
+            df_ss = M.data[['resname', 'chain', 'name', 'resid']]
 
             if self.include_modified:
                 idx_atom_interest = M.atomselect('*',
                                     (self.aa_properties['non_modified_codes'] + self.aa_properties['modified_codes']),
                                     'CA',
                                     use_resname=True, get_index=True)[1]
-                # due to wider selection criteria, possible to get more than 1 hit per residue of interest, remove duplicates
+                # due to wider selection criteria, possible to get more than 1 hit
+                # per residue of interest, remove duplicates.
                 key_res_chain = zip(list(M.data['resid'].values[idx_atom_interest]),
                                     list(M.data['chain'].values[idx_atom_interest]))
                 pairs_seen, keep_pos = set(), []
@@ -166,7 +171,8 @@ class SECONDARYSTRUCTURE():
             else:
                 sec_structure_list = list(sec_structure_eight_bit)
 
-            list_modified = list(a in self.aa_properties['modified_codes'] for a in list(M.data['resname']))
+            list_modified = list(a in self.aa_properties['modified_codes'] for
+                                 a in list(M.data['resname']))
             if self.include_modified:
                 df_ss = df_ss.assign(**{'Modified': list_modified})
 
@@ -190,11 +196,15 @@ class SECONDARYSTRUCTURE():
         except Exception as e:
             if tmp_file_name != path and os.path.exists(tmp_file_name):
                 os.remove(path=tmp_file_name)
-            if self.record_errors: report_error_to_file('SECONDARYSTRUCTURE 1', path, str(e), self.error_filename)
-            print(f'SECONDARYSTRUCTURE Calculation: 1 - could not calculate secondary structure for file {path}: {e}')
-            return pd.DataFrame(columns=['Chain', 'Resid', 'secondarystructure'])
+            if self.record_errors:
+                report_error_to_file('SECONDARYSTRUCTURE 1', path, str(e), self.error_filename)
+            print(f'SECONDARYSTRUCTURE Calculation: 1 - could not calculate secondary '
+                  f'structure for file {path}: {e}')
+            return pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'secondarystructure'])
 
-        return df_ss.rename(columns={'chain': 'Chain', 'resid': 'Resid'}).reset_index(drop=True)
+        return df_ss.rename(columns={'chain': 'Chain',
+                                     'resid': 'Resid',
+                                     'name': 'Anchor'}).reset_index(drop=True)
 
 
 if __name__ == '__main__':

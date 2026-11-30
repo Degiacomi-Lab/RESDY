@@ -98,38 +98,45 @@ class FLEXIBILITY():
             M.atomselect('*', '*', ['C', 'CA', 'N', 'O'], get_index=True)
 
             if self.include_modified:
-                idx_nz = M.atomselect('*',
+                idx_anchor = M.atomselect('*',
                                       (self.aa_properties['non_modified_codes'] + self.aa_properties['modified_codes']),
                                       self.aa_properties['atom_select_names_modified'],
                                       use_resname=True, get_index=True)[1]
-                # due to wider selection criteria, possible to get more than 1 hit per residue of interest, remove duplicates
-                key_res_chain = zip(list(M.data['resid'].values[idx_nz]), list(M.data['chain'].values[idx_nz]))
+                # due to wider selection criteria, possible to get more than
+                # 1 hit per residue of interest, remove duplicates
+                key_res_chain = zip(list(M.data['resid'].values[idx_anchor]),
+                                    list(M.data['chain'].values[idx_anchor]))
                 pairs_seen, keep_pos = set(), []
-                for pair, pos in zip(key_res_chain, range(len(idx_nz))):
+                for pair, pos in zip(key_res_chain, range(len(idx_anchor))):
                     if pair not in pairs_seen:
                         pairs_seen.add(pair)
                         keep_pos.append(pos)
-                idx_nz = idx_nz[keep_pos]
+                idx_anchor = idx_anchor[keep_pos]
 
             else:
-                idx_nz = M.atomselect('*',
+                idx_anchor = M.atomselect('*',
                                       self.aa_properties['non_modified_codes'],
                                       self.aa_properties['atom_select_names_nonmod'],
                                       use_resname=True, get_index=True)[1]
 
-            lys_res_nums = list(M.data['resid'][idx_nz])
-            list_chains = list(M.data['chain'][idx_nz])
-            list_modified = list(a in self.aa_properties['modified_codes'] for a in list(M.data['resname'][idx_nz]))
+            res_intrst_nums = list(M.data['resid'][idx_anchor])
+            list_chains = list(M.data['chain'][idx_anchor])
+            list_anchors = list(M.data['name'][idx_anchor])
+            list_modified = list(a in self.aa_properties['modified_codes'] for
+                                 a in list(M.data['resname'][idx_anchor]))
+
         except Exception as e:
-            if self.record_errors: report_error_to_file('Flex 1', path, str(e), self.error_filename)
-            print(f'Flex Calculation: 1 - Could not load and identify targets within the lysines for calculations: {e}')
-            return pd.DataFrame(columns=['Chain', 'Resid', 'Flexibility'])
+            if self.record_errors:
+                report_error_to_file('Flex 1', path, str(e), self.error_filename)
+            print(f'Flex Calculation: 1 - Could not load and identify targets within '
+                  f'the lysines for calculations: {e}')
+            return pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'Flexibility'])
 
         af_struc = os.path.basename(path).startswith('AF-')
         if af_struc:
             print(f'>> {path} is an AF structure which means the Beta factor column is the PLDDT '
                 f'value, therefore B-factors set to NaN for this file')
-            avg_beta_output = [np.nan] * len(lys_res_nums)
+            avg_beta_output = [np.nan] * len(res_intrst_nums)
         else:
             beta_col = 'beta'
             # atoms built by Modeller carry an occupancy of zero and no measured B-factor
@@ -165,35 +172,44 @@ class FLEXIBILITY():
 
             M.data.loc[outliers, 'normalised_beta'] = np.nan
 
-            for lys_res, lys_chain in zip(lys_res_nums, list_chains):
+            for res_intrst_num, res_intrst_chain in zip(res_intrst_nums, list_chains):
                 try:
-                    tmp_lys_data = M.data[(M.data['resid'] == lys_res) & (M.data['chain'] == lys_chain)]
+                    tmp_lys_data = M.data[(M.data['resid'] == res_intrst_num) &
+                                          (M.data['chain'] == res_intrst_chain)]
                     # built atoms are left out of the average; a residue built entirely has
                     # no measured atom left and is NaN. An atom set to NaN as an outlier
                     # still makes the residue NaN
-                    measured = tmp_lys_data.loc[tmp_lys_data['occupancy'].astype(float) > 0.0, 'normalised_beta']
-                    avg_beta_output.append(float(measured.mean(skipna=False)) if len(measured) else np.nan)
+                    measured = tmp_lys_data.loc[tmp_lys_data['occupancy'].astype(float) > 0.0,
+                                                'normalised_beta']
+                    avg_beta_output.append(float(measured.mean(skipna=False)) if
+                                           len(measured) else np.nan)
                 except Exception as e:
-                    if self.record_errors: report_error_to_file('Flex 2', path, str(e), self.error_filename)
-                    print(f'Flex Calculation: 2 - Failed to obtain the beta value for residue at position '
-                          f'{lys_res}, set to NaN; error: {str(e)}')
+                    if self.record_errors:
+                        report_error_to_file('Flex 2', path, str(e), self.error_filename)
+                    print(f'Flex Calculation: 2 - Failed to obtain the beta value for residue '
+                          f'at position {res_intrst_num}, set to NaN; error: {str(e)}')
                     avg_beta_output.append(np.nan)
 
         if all(b == 0 for b in avg_beta_output):
-            print(f'>> All Beta factors are 0 in {path}, flexibility set to NaN for all residues of interest')
+            print(f'>> All Beta factors are 0 in {path}, flexibility set to NaN for all '
+                  f'residues of interest')
             avg_beta_output = [np.nan] * len(avg_beta_output)
 
         try:
-            df_flex = pd.DataFrame(columns=['Chain', 'Resid', 'flexibility'])
+            df_flex = pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'flexibility'])
             df_flex['Chain'] = list_chains
-            df_flex['Resid'] = lys_res_nums
+            df_flex['Resid'] = res_intrst_nums
+            df_flex['Anchor'] = list_anchors
             df_flex['flexibility'] = avg_beta_output
-            if self.include_modified: df_flex['Modified'] = list_modified
+            if self.include_modified:
+                df_flex['Modified'] = list_modified
+
         except Exception as e:
-            if self.record_errors: report_error_to_file('Flex 3', path, str(e), self.error_filename)
+            if self.record_errors:
+                report_error_to_file('Flex 3', path, str(e), self.error_filename)
             print(f'Flex Calculation: 3 - Failed to create dataframe to append to '
                   f'overall measures dataframe: {e}')
-            return pd.DataFrame(columns=['Chain', 'Resid', 'flexibility'])
+            return pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'flexibility'])
 
         return df_flex
 

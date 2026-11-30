@@ -137,93 +137,121 @@ class AEV():
 
         df_aevs = pd.DataFrame(columns=["Chain", "Resid", "aev"])
 
-        # 1: prepare the biobox structure, take the species and coordinates and convert to Atoms structure, find the locations of the NZ atoms within the lysines in the strucure
+        # 1: prepare the biobox structure, take the species and coordinates and convert to 
+        # Atoms structure, find the locations of the NZ atoms within the lysines in the strucure
         try:
             if M is None:
                 M = bb.Molecule()
                 M.import_pdb(path, include_hetatm=True)
 
             if self.include_modified:
-                coords_nz, idx_nz = M.atomselect('*',
+                coords_anchor, idx_anchor = M.atomselect('*',
                                                  (self.aa_properties['non_modified_codes'] + self.aa_properties['modified_codes']),
                                                  self.aa_properties['atom_select_names_modified'],
                                                  use_resname=True, get_index=True)
-                # due to wider selection criteria, possible to get more than 1 hit per residue of interest, remove duplicates
-                key_res_chain = zip(list(M.data['resid'].values[idx_nz]), list(M.data['chain'].values[idx_nz]))
+                # due to wider selection criteria, possible to get more than
+                # 1 hit per residue of interest, remove duplicates
+                key_res_chain = zip(list(M.data['resid'].values[idx_anchor]),
+                                    list(M.data['chain'].values[idx_anchor]))
                 pairs_seen, keep_pos = set(), []
-                for pair, pos in zip(key_res_chain, range(len(idx_nz))):
+                for pair, pos in zip(key_res_chain, range(len(idx_anchor))):
                     if pair not in pairs_seen:
                         pairs_seen.add(pair)
                         keep_pos.append(pos)
-                idx_nz = idx_nz[keep_pos]
+                idx_anchor = idx_anchor[keep_pos]
                 # the loop below walks coords_nz while indexing the deduplicated lists, so the
                 # coordinates have to be filtered alongside the indices
-                coords_nz = coords_nz[keep_pos]
+                coords_anchor = coords_anchor[keep_pos]
 
             else:
-                coords_nz, idx_nz = M.atomselect('*',
+                coords_anchor, idx_anchor = M.atomselect('*',
                                                  self.aa_properties['non_modified_codes'],
                                                  self.aa_properties['atom_select_names_nonmod'],
                                                  use_resname=True, get_index=True)
 
             all_coords, _ = M.atomselect('*','*','*', get_index=True)
-            list_resids = list(M.data['resid'][idx_nz])
-            list_chains = list(M.data['chain'][idx_nz])
-            list_modified = list(a in self.aa_properties['modified_codes'] for a in list(M.data['resname'][idx_nz]))
+            list_resids = list(M.data['resid'][idx_anchor])
+            list_chains = list(M.data['chain'][idx_anchor])
+            list_anchors = list(M.data['name'][idx_anchor])
+            list_modified = list(a in self.aa_properties['modified_codes'] for
+                                 a in list(M.data['resname'][idx_anchor]))
         except Exception as e:
-            raise Exception(f'AEV Calculations: 1 - could not create atomic structure representation for file {path}: {e}')
+            raise Exception(f'AEV Calculations: 1 - could not create atomic structure '
+                            f'representation for file {path}: {e}')
 
-        # 2: Iterate over the protein structure to cut out substructures and calculate an AEV at each of these.
+        # 2: Iterate over the protein structure to cut out substructures
+        # and calculate an AEV at each of these.
         try:
-            for lys_idx, lys_coord in enumerate(coords_nz):
-                # 2.1: for the NZ atom of the lysine, find all the atoms within the cutoff distance and create a substructure
-                coords_euc_dists = np.linalg.norm(all_coords - lys_coord, axis=1)
+            for res_intrst_idx, res_intrst_coord in enumerate(coords_anchor):
+                # 2.1: for the NZ atom of the lysine, find all the atoms within
+                # the cutoff distance and create a substructure
+                coords_euc_dists = np.linalg.norm(all_coords - res_intrst_coord, axis=1)
                 list_close_points = np.where(coords_euc_dists < self.distance_cut_off)[0]
 
                 S = M.get_subset(indices=list_close_points)
-                chain = list_chains[lys_idx]
-                resid = list_resids[lys_idx]
+                chain = list_chains[res_intrst_idx]
+                resid = list_resids[res_intrst_idx]
+                anchor = list_anchors[res_intrst_idx]
                 temp_atom_species = S.data['atomtype']
                 temp_coords = S.coordinates[0]
                 temp_structure = self.Atoms(temp_atom_species, temp_coords)
                 aevs = None
 
-                # 2.2: calculate the AEV for the subset of the protein and add this to the output dataframe
+                # 2.2: calculate the AEV for the subset of the protein
+                # and add this to the output dataframe
                 try:
                     species = self.species_converter(temp_structure.get_chemical_symbols()).unsqueeze(0).to(device=self.device)
-                    ani_coords = self.torch.tensor(temp_structure.get_positions(), dtype=self.torch.float32).unsqueeze(0).to(device=self.device)
+                    ani_coords = self.torch.tensor(temp_structure.get_positions(),
+                                                   dtype=self.torch.float32).unsqueeze(0).to(device=self.device)
                     aevs = self.ANI_model.aev_computer(species, ani_coords)
 
                     # match up the position of the lysine of interest to inside the structure cutout
-                    lys_nz_subloc = np.where(list_close_points == idx_nz[lys_idx])[0]
+                    lys_nz_subloc = np.where(list_close_points == idx_anchor[res_intrst_idx])[0]
                     if len(lys_nz_subloc) != 1:
-                        raise ValueError(f'>> Could not find the specified lysine within its own structure section for {idx_nz[lys_idx]}')
+                        raise ValueError(f'>> Could not find the specified lysine within its '
+                                         f'own structure section for {idx_anchor[res_intrst_idx]}')
                     aevs = str(aevs[0,int(lys_nz_subloc[0]),:].detach().cpu().tolist())
+
                 except Exception as e:
-                    if self.record_errors: report_error_to_file('AEV 1.1', path, str(e), self.error_filename)
-                    print(f'AEV Calculations: could not create AEV for resid {idx_nz[lys_idx]} of protein {path}, error: {e}')
+                    if self.record_errors:
+                        report_error_to_file('AEV 1.1', path, str(e), self.error_filename)
+                    print(f'AEV Calculations: could not create AEV for resid {idx_anchor[res_intrst_idx]}'
+                          f' of protein {path}, error: {e}')
 
                 # 2.3: Append the new AEV to the output dataframe
-                if self.include_modified: aev_to_append = {'Chain': chain, 'Resid': resid, 'aev': aevs, 'Modified': list_modified[lys_idx]}
-                else: aev_to_append = {'Chain': chain, 'Resid': resid, 'aev': aevs}
+                aev_to_append = {'Chain': chain, 'Resid': resid,
+                                 'Anchor': anchor, 'aev': aevs}
+
+                if self.include_modified:
+                    aev_to_append['Modified']: list_modified[res_intrst_idx]
+
                 df_aevs = pd.concat([df_aevs, pd.DataFrame([aev_to_append])], ignore_index=True)
 
         except self.torch.cuda.OutOfMemoryError:
-            # potential that calculating the AEVs could overload the gpu, if too much memory, catch this and skip the file
+            # potential that calculating the AEVs could overload the gpu,
+            # if too much memory, catch this and skip the file
             print(f'AEV calc error: CUDA memory error with file: {path}, skipping')
-            if self.record_errors: report_error_to_file('AEV 2', path, 'CUDA memory error with file', self.error_filename)
+            if self.record_errors:
+                report_error_to_file('AEV 2', path, 'CUDA memory error with file',
+                                     self.error_filename)
             return df_aevs
         except MemoryError:
-            # potential that calculating the AEVs could overload the cpu, if too much memory, catch this and skip the file
+            # potential that calculating the AEVs could overload the cpu,
+            # if too much memory, catch this and skip the file
             print(f'AEV calc error: CPU memory error with file: {path}, skipping')
-            if self.record_errors: report_error_to_file('AEV 2', path, 'CPU memory error with file', self.error_filename)
+            if self.record_errors:
+                report_error_to_file('AEV 2', path, 'CPU memory error with file',
+                                     self.error_filename)
             return df_aevs
         except Exception as e:
-            print(f'AEV Calculations: 2 - could not create the AEVs for the protein for protein {path}, error: {e}')
-            if self.record_errors: report_error_to_file('AEV 2', path, str(e), self.error_filename)
+            print(f'AEV Calculations: 2 - could not create the AEVs for the protein '
+                  f'for protein {path}, error: {e}')
+            if self.record_errors:
+                report_error_to_file('AEV 2', path, str(e), self.error_filename)
             return df_aevs
 
         # 4: if everything has worked, return the dataframe with the AEVs for the protein
+        print(df_aevs)
         return df_aevs
 
 

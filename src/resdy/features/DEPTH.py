@@ -95,32 +95,34 @@ class DEPTH():
                 M.import_pdb(path, include_hetatm=True)
 
             if self.include_modified:
-                idx_nz = M.atomselect('*',
+                idx_anchor = M.atomselect('*',
                                       (self.aa_properties['non_modified_codes'] +
                                        self.aa_properties['modified_codes']),
                                       self.aa_properties['atom_select_names_modified'],
                                       use_resname=True, get_index=True)[1]
                 # due to wider selection criteria, possible to get more than 1 hit per
                 # residue of interest, remove duplicates
-                key_res_chain = zip(list(M.data['resid'].values[idx_nz]),
-                                    list(M.data['chain'].values[idx_nz]))
+                key_res_chain = zip(list(M.data['resid'].values[idx_anchor]),
+                                    list(M.data['chain'].values[idx_anchor]))
                 pairs_seen, keep_pos = set(), []
-                for pair, pos in zip(key_res_chain, range(len(idx_nz))):
+                for pair, pos in zip(key_res_chain, range(len(idx_anchor))):
                     if pair not in pairs_seen:
                         pairs_seen.add(pair)
                         keep_pos.append(pos)
-                idx_nz = idx_nz[keep_pos]
+                idx_anchor = idx_anchor[keep_pos]
 
             else:
-                idx_nz = M.atomselect('*',
+                idx_anchor = M.atomselect('*',
                                       self.aa_properties['non_modified_codes'],
                                       self.aa_properties['atom_select_names_nonmod'],
                                       use_resname=True, get_index=True)[1]
 
-            lys_res_nums = list(M.data['resid'][idx_nz])
-            list_chains = list(M.data['chain'][idx_nz])
+            res_intrst_nums = list(M.data['resid'][idx_anchor])
+            list_chains = list(M.data['chain'][idx_anchor])
+            list_anchors = list(M.data['name'].values[idx_anchor])
             list_modified = list(a in self.aa_properties['modified_codes'] for
-                                 a in list(M.data['resname'][idx_nz]))
+                                 a in list(M.data['resname'][idx_anchor]))
+
         except Exception as e:
             if self.record_errors:
                 report_error_to_file('Depth 1', path, str(e), self.error_filename)
@@ -131,24 +133,28 @@ class DEPTH():
             parser = self.PDBParser()
             structure = parser.get_structure('structure', path)
             surface = self.get_surface(structure[0])
+
         except Exception as e:
             if self.record_errors:
                 report_error_to_file('Depth 2', path, str(e), self.error_filename)
             raise Exception(f'>> DEPTH error: could not get biopython structure - {e}')
 
         depth_results = []
-        for i, idx in enumerate(idx_nz):
+        for i, idx in enumerate(idx_anchor):
             mychain = ''
             myres = ''
             try:
                 mychain = structure[0][list_chains[i]]
-                myres = mychain[int(lys_res_nums[i])]
+                myres = mychain[int(res_intrst_nums[i])]
                 match self.calculation_type:
                     case 'ResidDepth':
-                        rd = self.residue_depth(myres, surface)  # average atom depth for all heavy atoms in residue of interest
+                        # average atom depth for all heavy atoms in residue of interest
+                        rd = self.residue_depth(myres, surface)
                     case 'AtomDepth' | _:
-                        rd = self.min_dist(M.coordinates[0][idx], surface)  # NZ atom depth
+                        # NZ atom depth
+                        rd = self.min_dist(M.coordinates[0][idx], surface)
                 depth_results.append(rd)
+
             except Exception as e:
                 depth_results.append(np.nan)
                 if self.record_errors:
@@ -157,17 +163,22 @@ class DEPTH():
                       f'Resid Num: {myres}; Setting to NaN; error: {str(e)}')
 
 
-        df_depth = pd.DataFrame(columns=["Chain", "Resid", "depth"])
+        df_depth = pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'depth'])
+
         try:
             df_depth['Chain'] = list_chains
-            df_depth['Resid'] = lys_res_nums
+            df_depth['Resid'] = res_intrst_nums
+            df_depth['Anchor'] = list_anchors
             df_depth['depth'] = depth_results
-            if self.include_modified: df_depth['Modified'] = list_modified
+            if self.include_modified:
+                df_depth['Modified'] = list_modified
+
         except Exception as e:
             if self.record_errors:
                 report_error_to_file('Depth 4', path, str(e), self.error_filename)
             print(f'Depth Calculation: 4 - Failed to create datafame to '
                   f'append to the overall dataframe: {e}')
+
         return df_depth
 
 if __name__ == '__main__':

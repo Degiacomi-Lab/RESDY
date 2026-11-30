@@ -13,9 +13,9 @@ class SASA():
     def __init__(self,
                  include_modified = False,
                  aa_properties = {'non_modified_codes': ['LYS', 'LYSN'],
-                                    'modified_codes': ['LYE', 'KCX'],
-                                    'atom_select_names_nonmod': ['NZ'],
-                                    'atom_select_names_modified': ['NZ', 'N07']},
+                                  'modified_codes': ['LYE', 'KCX'],
+                                  'atom_select_names_nonmod': ['NZ'],
+                                  'atom_select_names_modified': ['NZ', 'N07']},
                   error_filename = 'measure_errors.txt',
                   probe=1.4, n_sphere_point=960, threshold=0):
         '''
@@ -61,6 +61,7 @@ class SASA():
         else:
             self.record_errors = False
 
+
     def calculate(self, path, M=None):
         '''
         Calculate the solvent accessible surface area of the side chain of each residue of
@@ -95,42 +96,49 @@ class SASA():
                 M.import_pdb(path, include_hetatm=True)
 
             if self.include_modified:
-                lys_coords, lys_idx = M.atomselect('*',
+                res_intrst_coords, res_intrst_idx = M.atomselect('*',
                                                    (self.aa_properties['non_modified_codes'] + self.aa_properties['modified_codes']),
                                                    self.aa_properties['atom_select_names_modified'],
                                                    use_resname=True, get_index=True)
-                # due to wider selection criteria, possible to get more than 1 hit per residue of interest, remove duplicates
-                key_res_chain = zip(list(M.data['resid'].values[lys_idx]), list(M.data['chain'].values[lys_idx]))
+
+                # due to wider selection criteria, possible to get more than
+                # 1 hit per residue of interest, remove duplicates
+                key_res_chain = zip(list(M.data['resid'].values[res_intrst_idx]),
+                                    list(M.data['chain'].values[res_intrst_idx]))
                 pairs_seen, keep_pos = set(), []
-                for pair, pos in zip(key_res_chain, range(len(lys_idx))):
+                for pair, pos in zip(key_res_chain, range(len(res_intrst_idx))):
                     if pair not in pairs_seen:
                         pairs_seen.add(pair)
                         keep_pos.append(pos)
-                lys_idx = lys_idx[keep_pos]
-                lys_coords = lys_coords[keep_pos]
+                res_intrst_idx = res_intrst_idx[keep_pos]
+                res_intrst_coords = res_intrst_coords[keep_pos]
 
             else:
-                lys_coords, lys_idx = M.atomselect('*',
+                res_intrst_coords, res_intrst_idx = M.atomselect('*',
                                                    self.aa_properties['non_modified_codes'],
                                                    self.aa_properties['atom_select_names_nonmod'],
                                                    use_resname=True, get_index=True)
 
-            list_of_resid = list(M.data['resid'].values[lys_idx])
-            list_of_chains = list(M.data['chain'].values[lys_idx])
+            list_of_resid = list(M.data['resid'].values[res_intrst_idx])
+            list_of_chains = list(M.data['chain'].values[res_intrst_idx])
+            list_of_anchors = list(M.data['name'].values[res_intrst_idx])
             list_of_sasa = []
-            list_modified = list(a in self.aa_properties['modified_codes'] for a in list(M.data['resname'].values[lys_idx]))
+            list_modified = list(a in self.aa_properties['modified_codes'] for
+                                 a in list(M.data['resname'].values[res_intrst_idx]))
 
             all_coords, all_idx = M.atomselect('*','*','*', get_index=True)
             max_radius = float(M.data['radius'].max())
 
         except Exception as e:
-            if self.record_errors: report_error_to_file('SASA 1', path, str(e), self.error_filename)
-            print(f'SASA Calculation: 1 - Failed to extract lysine information from pdb file, error: {e}')
+            if self.record_errors:
+                report_error_to_file('SASA 1', path, str(e), self.error_filename)
+            print(f'SASA Calculation: 1 - Failed to extract lysine information '
+                  f'from pdb file, error: {e}')
             return pd.DataFrame(columns=["Chain", "Resid", "sasa"])
 
-        for j, lys_coord in enumerate(lys_coords):
+        for j, res_intrst_coord in enumerate(res_intrst_coords):
 
-            coords_euc_dists = np.linalg.norm(all_coords - lys_coord, axis=1)
+            coords_euc_dists = np.linalg.norm(all_coords - res_intrst_coord, axis=1)
 
             try:
                 # the cut-out has to hold every atom that can occlude a point of the side
@@ -148,31 +156,40 @@ class SASA():
                 resid = list_of_resid[j]
 
                 non_backbone_res_atoms = [an for an in list(S.data.loc[(S.data['chain'] == chain) &
-                                                                        (S.data['resid'] == resid), 'name'])
+                                                                (S.data['resid'] == resid), 'name'])
                                             if an not in ['CA', 'C', 'N', 'O']]
                 pts_2, indx_2 = S.atomselect(chain, [resid], non_backbone_res_atoms,
                                                             use_resname=False, get_index=True)
 
                 x = bb.sasa(S, indices=indx_2, probe=self.probe,
-                            n_sphere_point=self.n_sphere_point, threshold=self.threshold)
+                            n_sphere_point=self.n_sphere_point,
+                            threshold=self.threshold)
                 list_of_sasa.append(x[0])
 
             except Exception as e:
-                print(f'SASA Calculation: 2 - Error obtaining SASA at index value {str(j)} with error: {e}')
+                print(f'SASA Calculation: 2 - Error obtaining SASA at index value '
+                      f'{str(j)} with error: {e}')
                 list_of_sasa.append(None)
-                if self.record_errors: report_error_to_file('SASA 2', path, f'Error obtaining SASA at index value {str(j)} with error: {e}', self.error_filename)
+                if self.record_errors:
+                    report_error_to_file('SASA 2', path,
+                                         f'Error obtaining SASA at index value {str(j)} with error: {e}',
+                                         self.error_filename)
                 continue
 
         try:
             df_sasa = pd.DataFrame({'Chain': list_of_chains,
                                 'Resid': list_of_resid,
+                                'Anchor': list_of_anchors,
                                 'sasa': list_of_sasa})
-            if self.include_modified: df_sasa['Modified'] = list_modified
+            if self.include_modified:
+                df_sasa['Modified'] = list_modified
 
         except Exception as e:
-            if self.record_errors: report_error_to_file('SASA 3', path, str(e), self.error_filename)
-            print(f'SASA Calculation: 3 - Failed to write extracted sasa information to dataframe, error: {e}')
-            return pd.DataFrame(columns=["Chain", "Resid", "sasa"])
+            if self.record_errors:
+                report_error_to_file('SASA 3', path, str(e), self.error_filename)
+            print(f'SASA Calculation: 3 - Failed to write extracted sasa information '
+                  f'to dataframe, error: {e}')
+            return pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'sasa'])
 
         return df_sasa
 

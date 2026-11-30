@@ -109,6 +109,7 @@ class DAS():
         if unknown:
             raise ValueError(f'DAS half_sphere_kwargs accepts {sorted(accepted)}, got '
                              f'{sorted(unknown)}. The shell radii are set with radii.')
+
         self.include_modified = include_modified
         self.aa_properties = aa_properties
         self.radii = list(radii) if radii is not None else None
@@ -116,6 +117,7 @@ class DAS():
             raise ValueError(f'DAS needs at least two shell radii, got {self.radii}: biobox '
                              f'takes the largest gap between consecutive shells and raises '
                              f'when there is none.')
+
         self.error_filename = error_filename
         if self.error_filename != 'no_record':
             self.record_errors = True
@@ -155,45 +157,50 @@ class DAS():
                 M.import_pdb(path, include_hetatm=True)
 
             if self.include_modified:
-                idx_nz = M.atomselect('*',
+                idx_anchor = M.atomselect('*',
                                       (self.aa_properties['non_modified_codes'] + self.aa_properties['modified_codes']),
                                       self.aa_properties['atom_select_names_modified'],
                                       use_resname=True, get_index=True)[1]
-                # due to wider selection criteria, possible to get more than 1 hit per residue of interest, remove duplicates
-                key_res_chain = zip(list(M.data['resid'].values[idx_nz]),
-                                    list(M.data['chain'].values[idx_nz]))
+                # due to wider selection criteria, possible to get more than
+                # 1 hit per residue of interest, remove duplicates
+                key_res_chain = zip(list(M.data['resid'].values[idx_anchor]),
+                                    list(M.data['chain'].values[idx_anchor]))
                 pairs_seen, keep_pos = set(), []
-                for pair, pos in zip(key_res_chain, range(len(idx_nz))):
+                for pair, pos in zip(key_res_chain, range(len(idx_anchor))):
                     if pair not in pairs_seen:
                         pairs_seen.add(pair)
                         keep_pos.append(pos)
-                idx_nz = idx_nz[keep_pos]
+                idx_anchor = idx_anchor[keep_pos]
 
             else:
-                idx_nz = M.atomselect('*',
+                idx_anchor = M.atomselect('*',
                                       self.aa_properties['non_modified_codes'],
                                       self.aa_properties['atom_select_names_nonmod'],
                                       use_resname=True, get_index=True)[1]
 
-            lys_res_nums = list(M.data['resid'][idx_nz])
-            list_chains = list(M.data['chain'][idx_nz])
+            res_intrst_nums = list(M.data['resid'][idx_anchor])
+            list_chains = list(M.data['chain'][idx_anchor])
+            list_anchors = list(M.data['name'][idx_anchor])
             list_modified = list(a in  self.aa_properties['modified_codes']
-                                 for a in list(M.data['resname'][idx_nz]))
+                                 for a in list(M.data['resname'][idx_anchor]))
         except Exception as e:
-            if self.record_errors: report_error_to_file('DAS 1', path, str(e), self.error_filename)
-            print(f'DAS Calculation: 1 - could not load and identify the NZ '
-                  f'atoms within the lysines of the structure: {str(e)}')
+            if self.record_errors:
+                report_error_to_file('DAS 1', path, str(e), self.error_filename)
+            print(f'DAS Calculation: 1 - could not load and identify the relevant anchor '
+                  f'atoms within the residues of interest of the structure: {str(e)}')
             return pd.DataFrame(columns=['Chain', 'Resid', 'das'])
 
         try:
             XL = bb.Xlink(M)
             das_output = []
-        except Exception as e:
-            if self.record_errors: report_error_to_file('DAS 2', path, str(e), self.error_filename)
-            print(f'DAS Calculation: 2 - Failed to setup the Xlink biobox class: {e}')
-            return pd.DataFrame(columns=['Chain', 'Resid', 'das'])
 
-        for i, lys_nz_idx in enumerate(idx_nz):
+        except Exception as e:
+            if self.record_errors:
+                report_error_to_file('DAS 2', path, str(e), self.error_filename)
+            print(f'DAS Calculation: 2 - Failed to setup the Xlink biobox class: {e}')
+            return pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'das'])
+
+        for i, lys_nz_idx in enumerate(idx_anchor):
             try:
                 # i is the index of the anchor atom of the residue of interest. The shells the
                 # half sphere is built from are the ones of that residue, and biobox's own
@@ -205,20 +212,26 @@ class DAS():
                 # as the density of points created by the get half sphere is constant for any setup,
                 # can just count the number of coordinates that are returned for a measure for DAS
                 das_output.append(len(half_sphere_coords))
+
             except Exception as e:
-                if self.record_errors: report_error_to_file('DAS 2', path, str(e), self.error_filename)
+                if self.record_errors:
+                    report_error_to_file('DAS 2', path, str(e), self.error_filename)
                 print(f'DAS Calculation: 2 - Failed to calculate the half spheres for the '
-                      f'NZ atoms on lysine no {lys_res_nums[i]}: {e}')
+                      f'NZ atoms on lysine no {res_intrst_nums[i]}: {e}')
                 das_output.append(None)
 
-        df_das = pd.DataFrame(columns=["Chain", "Resid", "das"])
+        df_das = pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'das'])
         try:
             df_das['Chain'] = list_chains
-            df_das['Resid'] = lys_res_nums
+            df_das['Resid'] = res_intrst_nums
+            df_das['Anchor'] = list_anchors
             df_das['das'] = das_output
-            if self.include_modified: df_das['Modified'] = list_modified
+            if self.include_modified:
+                df_das['Modified'] = list_modified
+
         except Exception as e:
-            if self.record_errors: report_error_to_file('DAS 3', path, str(e), self.error_filename)
+            if self.record_errors:
+                report_error_to_file('DAS 3', path, str(e), self.error_filename)
             print(f'DAS Calculation: 3 - Failed to create datafame to append to the overall '
                   f'dataframe: {e}')
 

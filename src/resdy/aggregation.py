@@ -625,6 +625,7 @@ class Aggregation:
         self.features_to_include = [a for a in list(df_stats.columns) if a not in cols_key]
         return df_stats
 
+
     def _aggregate_choose(self, df_stats):
         '''
         Choose method of aggregation allowing the user to choose the statistics they require
@@ -747,4 +748,4 @@ if __name__ == "__main__":
                       aev_red_method='pca')
     agg.aggregate_data()
     print(agg.df_agg)
-    #agg.save_state()
+    agg.save_state()

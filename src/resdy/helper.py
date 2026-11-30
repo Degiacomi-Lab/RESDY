@@ -16,13 +16,14 @@ MIN_BIOBOX_VERSION = (2, 0, 0)
 METADATA_COLUMNS = ('Uniprot_Entry', 'PDB_Code', 'Chain', 'Resid', 'Method', 'Resolution',
                     'Source', 'Modified', 'class', 'Class', 'PLDDT', 'Largest_Gap',
                     'Min_Dist_Other_Chain', 'num_structures', 'numbering', 'Dist_To_Modelled',
-                    'Dist_To_Nearest_Terminus', 'In_Modelled_Region')
+                    'Dist_To_Nearest_Terminus', 'In_Modelled_Region', 'Anchor')
 
 # Prefixes of the provenance columns that Analysis.add_metadata_to_measures joins onto the
 # measurements table, one per curation log. Any column which carries one of these prefixes
 # is not considered a feature in analysis.
 METADATA_PREFIXES = ('geometry_', 'minimisation_', 'assembly_')
 
+# Keys for sites when exploring measurements datasets
 RESIDUE_KEY = ['Uniprot_Entry', 'Resid']
 RESIDUE_KEY_CHAIN = ['Uniprot_Entry', 'Chain', 'Resid']
 
@@ -181,6 +182,8 @@ def sort_residue_key(df, include_chain=False):
     key = RESIDUE_KEY_CHAIN if include_chain else RESIDUE_KEY
     if 'Uniprot_Entry' not in df.columns:
         key = ['PDB_Code'] + [k for k in key if k != 'Uniprot_Entry']
+    if 'Anchor' in df.columns:
+        key = key.append('Anchor')
     return [k for k in key if k in df.columns]
 
 

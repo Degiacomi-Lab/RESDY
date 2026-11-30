@@ -906,7 +906,7 @@ class Measure(object):
         :type error: str
         '''
         with open(self.error_filename, 'a', encoding='utf-8') as e_f:
-            e_f.writelines('--------------------------------------------------------------------------\n')
+            e_f.writelines('-' * 74 + '\n')
             e_f.writelines(f'{measurement_stage} calc error\n')
             e_f.writelines(path + '\n')
             e_f.writelines(error + '\n')
@@ -916,8 +916,8 @@ class Measure(object):
         '''
         Function saves a csv file of all of the measurements calculated through measure_dataframe()
         File automatically saved in the output directory that has been set previously when setting
-        up the measures class Option to customise the name of the output file through outname
-        parameter
+        up the measures class. Option to customise the name of the output file through outname
+        parameter.
 
         :param outname: the name of the csv file that the output is written to
         :type outname: str
@@ -1189,8 +1189,10 @@ class Measure(object):
             except Exception as e_m:
                 self.wrong_pdb_file.append(f)
                 if self.report_errors:
-                    self._report_error_to_file('Failed to produce bb for pdb file', 'measure file parallel', str(e_m))
-                terminal_out_statements.append(f'Failed to produce bb for pdb file with error: {e_m}')
+                    self._report_error_to_file('Failed to produce bb for pdb file',
+                                               'measure file parallel', str(e_m))
+                terminal_out_statements.append(f'Failed to produce bb for pdb file '
+                                               f'with error: {e_m}')
                 continue
 
             resnames_to_explore = list(self.aa_properties['non_modified_codes'])
@@ -1198,6 +1200,11 @@ class Measure(object):
                 resnames_to_explore += list(self.aa_properties['modified_codes'])
             _, idxs = M.atomselect('*', resnames_to_explore, ['CA'],
                                    get_index=True, use_resname=True)
+
+            anchor_names = self.aa_properties['atom_select_names_nonmod']
+            multi_anchors = len(anchor_names) > 1
+            if multi_anchors:
+                columns.append('Anchor')
 
             other_chain = self._other_chain_distances(M)
             dist_metadata = self._dist_to_mods(M)
@@ -1232,7 +1239,13 @@ class Measure(object):
                     data['Modified'] = (M.data['resname'].values[i]
                                         in self.aa_properties['modified_codes'])
 
-                records.append(data)
+                if multi_anchors:
+                    for anch in anchor_names:
+                        record = dict(data)
+                        record['Anchor'] = anch
+                        records.append(record)
+                else:
+                    records.append(data)
 
             df_currentfile = pd.DataFrame.from_records(records, columns=columns)
             terminal_out_statements.append(f">> {len(df_currentfile)} residues of interest found")
@@ -1676,6 +1689,11 @@ class Measure(object):
             _, idxs = M.atomselect("*",  resnames_to_explore,
                                    ['CA'], get_index=True, use_resname=True)
 
+            anchor_names = self.aa_properties['atom_select_names_nonmod']
+            multi_anchors = len(anchor_names) > 1
+            if multi_anchors:
+                columns.append('Anchor')
+
             other_chain = self._other_chain_distances(M)
             dist_metadata = self._dist_to_mods(M)
             # copies made by the assembly operators are environment only
@@ -1701,7 +1719,13 @@ class Measure(object):
                     data['Modified'] = (M.data['resname'].values[i]
                                         in self.aa_properties['modified_codes'])
 
-                records.append(data)
+                if multi_anchors:
+                    for anch in anchor_names:
+                        record = dict(data)
+                        record['Anchor'] = anch
+                        records.append(record)
+                else:
+                    records.append(data)
 
             df_currentfile = pd.DataFrame.from_records(records, columns=columns)
             terminal_out_statements.append(f">> {len(df_currentfile)} residues of interest found")
