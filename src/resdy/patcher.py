@@ -94,7 +94,6 @@ class Patcher():
         :returns: patched chain name path
         :rtype: str
         '''
-        self.env.libs.rand_seed = -8123
 
         print('>> Investigating structure in case patching is required by Modeller')
         pdb_out = ''
@@ -114,6 +113,7 @@ class Patcher():
 
         try:
             self._setup_modeller_envs()
+            self.env.libs.rand_seed = -8123
 
             os.chdir(work_dir)
 
