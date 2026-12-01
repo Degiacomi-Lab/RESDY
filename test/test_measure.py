@@ -323,7 +323,6 @@ class Test_Measure(unittest.TestCase):
         print(M_ss.df)
         print('len secondarystructure', len(M_ss.df))
 
-    '''
     def test_restart_measure_data(self):
         print('-> Test restarting measures')
         M = RD.Measure(df_input=self.df_prot,
@@ -341,7 +340,6 @@ class Test_Measure(unittest.TestCase):
                         parallel=True,
                         include_modified=False)
         M.recover_from_log('measure_log.txt')
-    '''
 
     def test_min_dist_other_chain(self):
         # metadata column: NaN for one chain, a distance otherwise, no row without an anchor

@@ -825,6 +825,30 @@ class Measure(object):
                              f'with the settings recorded there, or start a new measurement.')
 
 
+    def _add_plddt_column(self):
+        '''
+        Add a PLDDT column to a measures dataframe. Looks for a default PLDDT output file
+        produced through the curation as 'AF_PLDDT_Output.csv' in the outdir folder.
+        '''
+
+        plddt_record_path = os.path.join(self.folder, 'AF_PLDDT_Output.csv')
+        if os.path.exists(plddt_record_path):
+            df_af_plddt = pd.read_csv(plddt_record_path).drop_duplicates(
+                subset=['PDB_Code', 'Chain', 'Resid'], keep='last')
+            self.df['_plddt_key'] = self.df['PDB_Code'].str.replace('_relaxed', '', regex=False)
+            df_af_plddt = df_af_plddt.rename(columns={'PDB_Code': '_plddt_key'})
+            self.df = self.df.merge(df_af_plddt, how='left',
+                                    on=['_plddt_key', 'Chain', 'Resid'])
+            self.df = self.df.drop(columns='_plddt_key')
+            n_af = int(self.df['PDB_Code'].str.contains('AF-').sum())
+            if n_af and not int(self.df['PLDDT'].notna().sum()):
+                print(f'>> {n_af} AlphaFold rows were measured but none matched a PLDDT record '
+                    f'in the PLDDT record path given {plddt_record_path}')
+        else:
+            print(f'>> No PLDDT record file available at {plddt_record_path}, '
+                f'no PLDDT column added to measurement dataframe')
+
+
     def measure_data(self):
         '''
         Determine the appropriate measures function to call based on the combination of running
@@ -849,23 +873,7 @@ class Measure(object):
                     # PDB only and parallel or series:
                     self.measure_PDB_only()
 
-            plddt_record_path = os.path.join(self.folder, 'AF_PLDDT_Output.csv')
-            if os.path.exists(plddt_record_path):
-                df_af_plddt = pd.read_csv(plddt_record_path).drop_duplicates(
-                    subset=['PDB_Code', 'Chain', 'Resid'], keep='last')
-                self.df['_plddt_key'] = self.df['PDB_Code'].str.replace('_relaxed', '', regex=False)
-                df_af_plddt = df_af_plddt.rename(columns={'PDB_Code': '_plddt_key'})
-                self.df = self.df.merge(df_af_plddt, how='left',
-                                        on=['_plddt_key', 'Chain', 'Resid'])
-                self.df = self.df.drop(columns='_plddt_key')
-                n_af = int(self.df['PDB_Code'].str.contains('AF-').sum())
-                if n_af and not int(self.df['PLDDT'].notna().sum()):
-                    print(f'>> {n_af} AlphaFold rows were measured but none matched a PLDDT record '
-                        f'in the PLDDT record path given {plddt_record_path}')
-            else:
-                print(f'>> No PLDDT record file available at {plddt_record_path}, '
-                    f'no PLDDT column added to measurement dataframe')
-
+            self._add_plddt_column()
             self._cleanup_calculation_files()
 
 
@@ -888,6 +896,7 @@ class Measure(object):
                     # PDB only and parallel or series
                     self.restart_measure_pdb_only()
 
+            self._add_plddt_column()
             self._cleanup_calculation_files()
 
 
@@ -1088,10 +1097,15 @@ class Measure(object):
                     self.df = pd.concat(frames, ignore_index=True).reset_index(drop=True)
 
             else:
-                df_measures = pd.concat(
-                    [self._measure_file(lock, file_dets) for file_dets in items],
-                                        ignore_index=True)
-                self.df = df_measures
+                new_frames = []
+                for file_dets in items:
+                    new_frames.append(self._measure_file(lock, file_dets))
+                df_measures = pd.concat(new_frames, ignore_index=True)
+
+                if self.df.empty:
+                    self.df = df_measures
+                else:
+                    self.df = pd.concat([self.df, df_measures], ignore_index=True)
 
         try:
             key_cols = ['PDB_Code', 'Chain', 'Resid']
@@ -1441,6 +1455,14 @@ class Measure(object):
             final_protein = measured_proteins[-1]
             proteins_completed = list(set(measured_proteins))
             proteins_completed = [c for c in proteins_completed if c != final_protein]
+
+            is_last_entry = self.df['Uniprot_Entry'] == final_protein
+            self.df = self.df[~is_last_entry].reset_index(drop=True)
+
+            for col in self.df.columns:
+                as_num = pd.to_numeric(self.df[col], errors='coerce')
+                if as_num.notna().sum() == self.df[col].notna().sum():
+                    self.df[col] = as_num
 
             # 2. Update df_input to only have the files which haven't been analysed yet
             idx_to_remove = []
