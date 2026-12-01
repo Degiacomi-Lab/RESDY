@@ -1,4 +1,6 @@
 import os
+import copy
+from collections import defaultdict
 import pandas as pd
 import biobox as bb
 import numpy as np
@@ -41,10 +43,11 @@ class DEPTH():
         '''
 
         try:
-            from Bio.PDB import PDBParser
+            from Bio.PDB import PDBParser, NeighborSearch
             from Bio.PDB.ResidueDepth import min_dist, get_surface, residue_depth
 
             self.PDBParser = PDBParser
+            self.NeighborSearch = NeighborSearch
             self.min_dist = min_dist
             self.get_surface = get_surface
             self.residue_depth = residue_depth
@@ -62,6 +65,56 @@ class DEPTH():
             self.record_errors = True
         else: 
             self.record_errors = False
+
+
+    def chains_in_contact(self, struc, cutoff=6.8):
+        '''
+        Return lists of chains which are in contact, as series of lists which are the chains
+        that form one singular body.
+
+        :param struc:
+        :type struc:
+        :param cutoff: max distance in angstroms between any 2 atoms of 2 chains to consider
+            the two chains part of the same body.
+        :type cutoff: float
+        '''
+
+        atoms = [a for a in struc.get_atoms()]
+        ns = self.NeighborSearch(atoms)
+
+        group_reps = {chain.id: chain.id for chain in struc}
+
+        def find_group_representative(chain_id):
+            '''
+            Follow links between chains until it reaches itself, includes
+            path compression from quicker finding.
+            '''
+            while group_reps[chain_id] != chain_id:
+                group_reps[chain_id] = group_reps[group_reps[chain_id]]
+                chain_id = group_reps[chain_id]
+            return chain_id
+
+        def merge_groups(chain_id_a, chain_id_b):
+            '''
+            Check if reps differ, if so attach one under the other.
+            '''
+            rep_a = find_group_representative(chain_id_a)
+            rep_b = find_group_representative(chain_id_b)
+            if rep_a != rep_b:
+                group_reps[rep_b] = rep_a
+
+        for atom_one, atom_two in ns.search_all(cutoff, level='A'):
+            chain_one = atom_one.get_parent().get_parent().id
+            chain_two = atom_two.get_parent().get_parent().id
+            # if statement below ignores the contacts within a chain
+            if chain_one != chain_two:
+                merge_groups(chain_one, chain_two)
+
+        bodies = defaultdict(list)
+        for chain_id in group_reps:
+            bodies[find_group_representative(chain_id)].append(chain_id)
+
+        return list(bodies.values())
 
 
     def calculate(self, path, M=None):
@@ -132,7 +185,17 @@ class DEPTH():
         try:
             parser = self.PDBParser()
             structure = parser.get_structure('structure', path)
-            surface = self.get_surface(structure[0])
+
+            bodies = self.chains_in_contact(structure[0], cutoff=6.8)
+            surface_of_chain = {}
+            for body in bodies:
+                tmp_model = copy.deepcopy(structure[0])
+                for chain in list(tmp_model):
+                    if chain.id not in body:
+                        tmp_model.detach_child(chain.id)
+                tmp_surface = self.get_surface(tmp_model)
+                for chain in body:
+                    surface_of_chain[chain] = tmp_surface
 
         except Exception as e:
             if self.record_errors:
@@ -146,6 +209,7 @@ class DEPTH():
             try:
                 mychain = structure[0][list_chains[i]]
                 myres = mychain[int(res_intrst_nums[i])]
+                surface = surface_of_chain[list_chains[i]]
                 match self.calculation_type:
                     case 'ResidDepth':
                         # average atom depth for all heavy atoms in residue of interest
