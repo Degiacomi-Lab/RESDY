@@ -1136,6 +1136,7 @@ class PDB(object):
             patching of missing residues and missing side chains.
         :type block_bulk_modeller_output: bool
         '''
+        last_error = ''
         try:
             self.download_pdb(pdb)
             biomatrix, determined = {}, {}
@@ -1211,6 +1212,7 @@ class PDB(object):
                 tmp_name = f'tmp_{os.path.splitext(os.path.basename(f))[0]}'
                 shutil.rmtree(os.path.join(self.curated_dir, tmp_name), ignore_errors=True)
                 print(f">> Patching failed for conformer {cnt}. Error: {str(e)}")
+                last_error = str(e)
                 continue
 
             try:
@@ -1221,7 +1223,7 @@ class PDB(object):
                 print(f'Failed to apply minimisation to file {f}')
 
         if not test_patch:
-            raise Exception("Patching failed for all conformers")
+            raise Exception(f'Patching failed for all conformers: {last_error}')
 
         return largest_gap, align_details
 

@@ -70,10 +70,9 @@ class Patcher():
             with redirect_stdout(modeller_print_trap):
                 self.env = Environ()
                 self.env.io.two_char_chain = True
-            
+
             if not self.block_bulk_modeller_output:
                 print(modeller_print_trap.getvalue())
-
 
 
     def autopatch(self, tmp_folder, fbasename, gap_cutoff=8):
@@ -95,6 +94,7 @@ class Patcher():
         :returns: patched chain name path
         :rtype: str
         '''
+        self.env.libs.rand_seed = -8123
 
         print('>> Investigating structure in case patching is required by Modeller')
         pdb_out = ''
@@ -1176,7 +1176,8 @@ class Patcher():
         '''
 
 
-    def curate(self, pdb, fasta, outdir="result", gap=10, include_hetatm=False):
+    def curate(self, pdb, fasta, outdir="result", gap=10,
+               include_hetatm=False, chains_of_interest=None):
         '''
         Take pdb file, create specific temp folder for working in, call fragment to
         split into chains and get the gap counts, if gap counts are greater than max
@@ -1194,6 +1195,9 @@ class Patcher():
         :type gap: int
         :param include_hetatm: Toggleable option to allow hetatms to pass through biobox
         :type include_hetatm: bool
+        :param chains_of_interest: chains within the protein structure to curate. Default
+            is None to attempt patching on all.
+        :tpye chains_of_interest: list
         :returns: (path of the curated file, largest gap patched, geometry report). The
             report is what :func:`resdy.geometry.check_geometry` returns for the assembled
             structure, with the number of rebuilt residues added.
@@ -1214,10 +1218,13 @@ class Patcher():
         gaps_by_chain = {c: int(g[0]) for c, g in zip(chain_order, gap_count)}
 
         # if there is a gap in the sequence greater than a specified amount,
-        # raise an exception and don't patch with Modeller
-        largest = np.max(gap_count[:, 2])
-        if largest > gap:
-            raise Exception(f"large gap detected ({largest} residues)")
+        # raise an exception and don't patch with Modeller if chains_of_interest is not
+        # set or the chain is in chains_of_interest.
+        for chain, (_, _, largest) in zip(chain_order, gap_count):
+            if chains_of_interest is not None and chain not in chains_of_interest:
+                continue
+            if largest > gap:
+                raise Exception(f"large gap detected ({largest} residues) in chain {chain}")
 
         files = glob.glob(os.path.join(tmp_folder, "chain*fasta"))
         chains = []
