@@ -1540,86 +1540,8 @@ class PDB(object):
                         list_prev_mod_resids[line[21] + str(aa_num)] = parent_aa_code
                         print(f'replaced modification {old_mod_aa_code} with {parent_aa_code}')
 
-                        # add mod into the fasta file for modeller to work with - as modeller
-                        # reads this in to patch with
-                        fasta_name = os.path.join(self.raw_dir, f'{pdb.split("-")[0]}.fasta')
-                        if os.path.getsize(fasta_name) == 0:
-                            self.download_fasta(pdb=pdb)
-                        try:
-                            f = open(fasta_name, 'r')
-                            fasta_headers = []
-                            fasta_chain_letters = []
-                            fasta_seqs = []
-                            for fasta_line in f:
-                                if ">" in fasta_line:
-                                    fasta_headers.append(fasta_line)
-                                    chain_raw_info = fasta_line.split("|")[1][6:].split(",")
-                                    if len(chain_raw_info[0]) == 1:
-                                        chain_info = chain_raw_info
-                                    else:
-                                        chain_info = [a.strip()[0] for a in chain_raw_info]
-                                    fasta_chain_letters.append(chain_info)
-                                    if "fasta_seq" in locals():
-                                        fasta_seqs.append(fasta_seq)
-
-                                    fasta_seq = []
-
-                                else:
-                                    fasta_seq.append(fasta_line)
-
-                            fasta_seqs.append(fasta_seq)
-                            f.close()
-
-                            new_fasta = open(fasta_name, 'w')
-                            for header, chain, seq in zip(fasta_headers,
-                                                        fasta_chain_letters,
-                                                        fasta_seqs):
-                                new_fasta.write(header)
-                                seq = seq[0].strip()
-
-                                if chain[0] == line[21]:
-                                    F = bb.Molecule()
-                                    F.import_pdb(filename=read_file_path, include_hetatm=True)
-                                    F = F.get_subset(F.atomselect('*', '*', 'CA',
-                                                                use_resname=True,
-                                                                get_index=True)[1])
-                                    subset_data = F.data.iloc[F.atomselect('*', '*', 'CA',
-                                                                        use_resname=True,
-                                                                        get_index=True)[1]]
-                                    pdb_seqs = {}
-                                    for chain in list(OrderedDict.fromkeys(subset_data['chain'])):
-                                        tmp_data = subset_data[subset_data['chain'] == chain]
-                                        pdb_seqs[chain] = ''.join([STANDARD_RESIDS[a] if a in
-                                                                   list(STANDARD_RESIDS.keys())
-                                                                else 'X' for a in
-                                                                list(tmp_data['resname'])])
-                                    chain_res_list = sorted(list(subset_data.loc[subset_data['chain'] == line[21],
-                                                                                 'resid']))
-                                    aligner = PairwiseAligner()
-                                    aligner.substitution_matrix = substitution_matrices.load("BLOSUM62")
-                                    aligner.open_gap_score = -11
-                                    aligner.extend_gap_score = -11
-                                    aligner.end_gap_score = 0.0
-                                    alignment = aligner.align(seq, pdb_seqs[line[21]])[0]
-
-                                    for (seq_start, seq_end), (pdb_start, pdb_end) in zip(alignment.aligned[0],
-                                                                                          alignment.aligned[1]):
-                                        fasta_mapper = dict(zip(range(pdb_start, pdb_end),
-                                                                range(seq_start, seq_end)))
-
-                                    seq = (seq[:(fasta_mapper[aa_num] - 1)] +
-                                           STANDARD_RESIDS[parent_aa_code] +
-                                           seq[fasta_mapper[aa_num]:])
-
-                                seq = seq + '\n'
-                                new_fasta.write(seq)
-                            new_fasta.close()
-
-                        except Exception as e:
-                            print(f'FASTA file parsing failed. Error: {str(e)}')
-                            if 'f' in locals():
-                                f.close()
-                            fasta_chains = {}
+                        self._revert_mod_in_fasta(pdb, line, read_file_path,
+                                                  aa_num, parent_aa_code)
 
                     # if the parent aa code from modres isnt a standard resid, go to alternate
                     # methods below which will only work for rows which have a uniprot code attached
@@ -1668,94 +1590,16 @@ class PDB(object):
                                                     standard_resids_inv[aa_interest])
                                 list_prev_mod_resids[line[21] + str(aa_num)] = standard_resids_inv[aa_interest]
 
-                                # edit the fasta file to change the code at desired position
-                                fasta_name = os.path.join(self.raw_dir,
-                                                          f'{pdb.split("-")[0]}.fasta')
-                                if os.path.getsize(fasta_name) == 0:
-                                    self.download_fasta(pdb=pdb)
-                                try:
-                                    f = open(fasta_name, 'r')
-                                    fasta_headers = []
-                                    fasta_chain_letters = []
-                                    fasta_seqs = []
-                                    for fasta_line in f:
-                                        if ">" in fasta_line:
-                                            fasta_headers.append(fasta_line)
-                                            chain_raw_info = fasta_line.split("|")[1][6:].split(",")
-                                            if len(chain_raw_info[0]) == 1:
-                                                chain_info = chain_raw_info
-                                            else:
-                                                chain_info = [a.strip()[0] for a in chain_raw_info]
-                                            fasta_chain_letters.append(chain_info)
-                                            if "fasta_seq" in locals():
-                                                fasta_seqs.append(fasta_seq)
-
-                                            fasta_seq = []
-
-                                        else:
-                                            fasta_seq.append(fasta_line)
-
-                                    fasta_seqs.append(fasta_seq)
-                                    f.close()
-
-                                    new_fasta = open(fasta_name, 'w')
-                                    for header, chain, seq in zip(fasta_headers,
-                                                                fasta_chain_letters,
-                                                                fasta_seqs):
-                                        new_fasta.write(header)
-                                        seq = seq[0].strip()
-                                        if chain[0] == line[21]:
-
-                                            F = bb.Molecule()
-                                            F.import_pdb(filename=read_file_path,
-                                                         include_hetatm=True)
-                                            F = F.get_subset(F.atomselect('*', '*', 'CA',
-                                                                        use_resname=True,
-                                                                        get_index=True)[1])
-                                            subset_data = F.data.iloc[F.atomselect('*', '*', 'CA',
-                                                                                use_resname=True,
-                                                                                get_index=True)[1]]
-                                            pdb_seqs = {}
-                                            for chain in list(OrderedDict.fromkeys(subset_data['chain'])):
-                                                tmp_data = subset_data[subset_data['chain'] == chain]
-                                                pdb_seqs[chain] = ''.join([STANDARD_RESIDS[a] if a in
-                                                                           list(STANDARD_RESIDS.keys())
-                                                                        else 'X' for a in
-                                                                        list(tmp_data['resname'])])
-                                            chain_res_list = sorted(list(subset_data.loc[subset_data['chain'] == line[21],
-                                                                                         'resid']))
-                                            aligner = PairwiseAligner()
-                                            aligner.substitution_matrix = substitution_matrices.load("BLOSUM62")
-                                            aligner.open_gap_score = -11
-                                            aligner.extend_gap_score = -11
-                                            aligner.end_gap_score = 0.0
-                                            alignment = aligner.align(seq, pdb_seqs[line[21]])[0]
-
-                                            for (seq_start, seq_end), (pdb_start, pdb_end) in zip(alignment.aligned[0],
-                                                                                                  alignment.aligned[1]):
-                                                fasta_mapper = dict(zip(range(pdb_start, pdb_end),
-                                                                        range(seq_start, seq_end)))
-
-                                            seq = (seq[:(fasta_mapper[aa_num] - 1)] +
-                                                   aa_interest +
-                                                   seq[fasta_mapper[aa_num]:])
-
-                                        seq = seq + '\n'
-                                        new_fasta.write(seq)
-                                    new_fasta.close()
-
-                                except Exception as e:
-                                    print(f'FASTA file parsing failed. Error: {str(e)}')
-                                    if 'f' in locals():
-                                        f.close()
-                                    fasta_chains = {}
+                                self._revert_mod_in_fasta(pdb, line, read_file_path,
+                                                          aa_num, parent_aa_code)
 
                         else:
                             # this could be left as continue if you wanted to leave a gap and try
                             # and get modeller to patch as unknown, though most features would fail
                             # with this, hence why it is left to block these structures
-                            raise Exception(f'Error in patching file: could not get residue type for '
-                                            f'modified residue to convert to standard; file: {pdb}')
+                            raise Exception(f'Error in patching file: could not get residue '
+                                            f'type for modified residue to convert to standard; '
+                                            f'file: {pdb}')
 
             # write lines and ignore hydrogen atoms
             if line[:4] == 'ATOM':
@@ -1789,6 +1633,111 @@ class PDB(object):
         os.remove(read_file_path)
 
         return replacement_dict, representative_struc
+
+
+    def _revert_mod_in_fasta(self, pdb, line, read_file_path, aa_num, parent_aa_code):
+        '''
+        Change the modification back to the standard amino acid in the fasta file when rewriting
+        a pdb file to allow Modeller to act on the file and fill from the fasta with the correct
+        amino acids.
+
+        :param pdb: name of pdb file acting on
+        :type pdb: str
+        :param line: exact line of pdb file being acted on
+        :type line: str
+        :param read_file_path: path to the pdb file acting on
+        :type read_file_path: str
+        :param aa_num: Number of the amino acid in the protein that is being reverted
+        :type aa_num: int
+        :param parent_aa_code: amino acid code of the amino acid being reverted to
+        :type parent_aa_code: str
+        '''
+        # add mod into the fasta file for modeller to work with - as modeller
+        # reads this in to patch with
+        fasta_name = os.path.join(self.raw_dir, f'{pdb.split("-")[0]}.fasta')
+        if os.path.getsize(fasta_name) == 0:
+            self.download_fasta(pdb=pdb)
+        try:
+            f = open(fasta_name, 'r')
+            fasta_headers = []
+            fasta_chain_letters = []
+            fasta_seqs = []
+            for fasta_line in f:
+                if ">" in fasta_line:
+                    fasta_headers.append(fasta_line)
+                    chain_raw_info = fasta_line.split("|")[1][6:].split(",")
+                    if len(chain_raw_info[0]) == 1:
+                        chain_info = chain_raw_info
+                    else:
+                        chain_info = [a.strip()[0] for a in chain_raw_info]
+                    fasta_chain_letters.append(chain_info)
+                    if "fasta_seq" in locals():
+                        fasta_seqs.append(fasta_seq)
+
+                    fasta_seq = []
+
+                else:
+                    fasta_seq.append(fasta_line)
+
+            fasta_seqs.append(fasta_seq)
+            f.close()
+
+            new_seqs = []
+            for header, chain, seq in zip(fasta_headers,
+                                        fasta_chain_letters,
+                                        fasta_seqs):
+                seq = seq[0].strip()
+
+                if chain[0] == line[21]:
+                    F = bb.Molecule()
+                    F.import_pdb(filename=read_file_path, include_hetatm=True)
+                    F = F.get_subset(F.atomselect('*', '*', 'CA',
+                                                use_resname=True,
+                                                get_index=True)[1])
+                    subset_data = F.data.iloc[F.atomselect('*', '*', 'CA',
+                                                        use_resname=True,
+                                                        get_index=True)[1]]
+                    pdb_seqs = {}
+                    for chain in list(OrderedDict.fromkeys(subset_data['chain'])):
+                        tmp_data = subset_data[subset_data['chain'] == chain]
+                        pdb_seqs[chain] = ''.join([STANDARD_RESIDS[a] if a in
+                                                    list(STANDARD_RESIDS.keys())
+                                                else 'X' for a in
+                                                list(tmp_data['resname'])])
+                    chain_res_list = sorted(list(subset_data.loc[subset_data['chain'] == line[21],
+                                                                    'resid']))
+                    aligner = PairwiseAligner()
+                    aligner.substitution_matrix = substitution_matrices.load("BLOSUM62")
+                    aligner.open_gap_score = -11
+                    aligner.extend_gap_score = -11
+                    aligner.end_gap_score = 0.0
+                    alignment = aligner.align(seq, pdb_seqs[line[21]])[0]
+
+                    fasta_position = {}
+                    blocks = zip(alignment.aligned[0], alignment.aligned[1])
+
+                    for (seq_start, seq_end), (pdb_start, pdb_end) in blocks:
+                        for offset in range(pdb_end - pdb_start):
+                            resid_num = chain_res_list[pdb_start + offset]
+                            fasta_position[resid_num] = seq_start + offset
+
+                    site = fasta_position[aa_num]
+                    parent_letter = STANDARD_RESIDS[parent_aa_code]
+                    if seq[site] != parent_letter:
+                        seq = seq[:site] + parent_letter + seq[site + 1:]
+
+                new_seqs.append(seq)
+
+            with open(fasta_name, 'w') as new_fasta:
+                for header, seq in zip(fasta_headers, new_seqs):
+                    new_fasta.write(header)
+                    new_fasta.write(seq + '\n')
+
+        except Exception as e:
+            print(f'FASTA file parsing failed. Error: {str(e)}')
+            if 'f' in locals():
+                f.close()
+            fasta_chains = {}
 
 
     def split_struc_nmr(self, pdb, rep_struc=1):
