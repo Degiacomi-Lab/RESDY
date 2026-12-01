@@ -214,6 +214,15 @@ class RMSF():
                                  (os.path.splitext(os.path.basename(a))[0].split('-')[0] in prot_info)
                                  or (os.path.basename(a).split('.')[0] in prot_info)]
 
+            def _is_relaxed(file_path):
+                stem = os.path.splitext(os.path.basename(file_path))[0]
+                return stem.endswith('_relaxed')
+
+            same_kind = []
+            for match in prot_match_exists:
+                if _is_relaxed(match) == _is_relaxed(path):
+                    same_kind.append(match)
+            prot_match_exists = same_kind
 
             # file only read if not known (not previously handed over)
             cached = _CA_SIGNATURES.get(path)
