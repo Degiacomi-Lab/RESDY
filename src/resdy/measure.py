@@ -71,10 +71,13 @@ def _accepts_molecule(calculate):
         return False
 
 
-#: Features requested by the 'all' shorthand in ``features_dict``.
+# Features requested by the 'all' shorthand in ``features_dict``.
 ALL_FEATURES = ['propka', 'pkaANI', 'sasa', 'depth', 'aev', 'seqcharge', 'legolas',
                 'melodia', 'frustration', 'density', 'das', 'flexibility', 'evolution',
                 'rmsf']
+
+# Features that use a gpu within their calculations
+GPU_FEATURES = ['aev', 'evolution', 'legolas']
 
 
 class Measure(object):
@@ -1032,9 +1035,10 @@ class Measure(object):
             base_cols = ['Uniprot_Entry', 'PDB_Code', 'Method', 'Resolution', 'Chain', 'Resid']
             df_parallel = pd.DataFrame()
 
-            gpu_feats = ['aev', 'evolution', 'legolas']
-            gpu_measurements = [a for a in self.measures if a[0] in gpu_feats]
-            cpu_measurements = [a for a in self.measures if a[0] not in gpu_feats]
+            gpu_measurements = [a for a in self.measures if a[0] in GPU_FEATURES]
+            cpu_measurements = [a for a in self.measures if a[0] not in GPU_FEATURES]
+
+            manager_worker_timeout = self.parallel_timeout * 1.2
 
             if self.parallel:
                 self.measures = cpu_measurements
@@ -1050,14 +1054,14 @@ class Measure(object):
                                             [tuple(item) for item in parallel_items], chunksize=1)
                         while True:
                             try:
-                                results.append(iterator.next(timeout=self.parallel_timeout))
+                                results.append(iterator.next(timeout=manager_worker_timeout))
                             except StopIteration:
                                 break
                             except mp.TimeoutError:
                                 pool.terminate()
                                 print(
                                     f'A parallel measuring worker produced no result for '
-                                    f'{self.parallel_timeout} s after {len(results)} of '
+                                    f'{manager_worker_timeout} s after {len(results)} of '
                                     f'{len(items)} structures, so it is treated as stalled and '
                                     f'the run was stopped. Either raise parallel_timeout if the '
                                     f'features requested are simply slow on these structures, or '
@@ -1162,6 +1166,8 @@ class Measure(object):
             time
         :type lock: multiprocessing manager lock
         '''
+        t_meas_start = time.time()
+
         uniprot_code, pdb_code, method, res, chains = file_details
 
         frames_df_list = []
@@ -1312,7 +1318,8 @@ class Measure(object):
         return pd.concat(frames_df_list, ignore_index=True)
 
 
-    def recover_from_log(self, log_path='measure_log.txt'):
+    def recover_from_log(self, log_path='measure_log.txt',
+                         ignore_final_measurement=False):
         '''
         Take the log file produced through running measure_dataframe() and convert this to a csv
 
@@ -1326,100 +1333,78 @@ class Measure(object):
 
         :param log_path: the file name for the log file to convert
         :type log_path: str
+        :param ignore_final_measurement: Option to ignore the final measurements dataframe
+            that has been written to the log file. Default is to include everything (set to
+            False). This is useful if a run has crashed and you want to extract data from
+            only runs that have definitely run correctly (as is the behaviour within restarting
+            measurements).
+        :type ignore_final_measurement: bool
         :returns: Dataframe containing all the measurements that were in the given log file
         :rtype: pandas.DataFrame
         '''
-        if self.PDB_only:
-            return 'Function not callable.'
-
-        base_columns = ['Uniprot_Entry', 'PDB_Code', 'Method',
-                        'Resolution', 'Chain', 'Resid', 'Source']
-        metadata_cols = [a for a in METADATA_COLUMNS if a not in base_columns]
-        log_to_df = pd.DataFrame(columns=base_columns)
+        log_to_df = pd.DataFrame()
         log_path = os.path.join(self.outdir, log_path)
-        print(f'Recovering measured data from file: {log_path}')
+        print(f'>> Recovering measured data from file: {log_path}')
         print('WARNING: could take up to a few minutes depending on '
               'the number of measurements completed.')
 
-        test_lines = 0
-        columns_all_set = False
-        potential_col_names = {str(i+1): m for i,m in enumerate(ALL_FEATURES)}
-        with open(log_path, "rb") as f:
-            num_lines = sum(1 for _ in f)
-        curr_line = 0
-
         with open(log_path) as inf:
-            for line in inf:
-                curr_line += 1
-                # check if it is a header line, check if doesn't start with number or -
-                if line[0].isalpha() or line[0] == ' ':
-                    parts = line.split()
-                    if '...' in parts:
-                        raise ValueError(f'>> {log_path} was written with columns left out and '
-                                         f'so can\'t be properly recovered. Measure the dataset '
-                                         f'again.')
+            log_text = inf.read()
 
-                    # check that columns have been written to the log file correctly
-                    if columns_all_set:
-                        continue
-                    elif len(parts) <= 7 and not columns_all_set:
-                        print('Columns were not set correctly in the log file.')
-                        print(f'The first 7 columns are assumed to be: {base_columns}')
-                        continue
-                    elif len(parts) >= 7 and not columns_all_set:
-                        # if all seems correct with the writing check that all the columns
-                        # can be found in the current columns, if not, add in
-                        for part in parts:
-                            if part not in base_columns:
-                                base_columns.append(part)
-                        continue
+        def _parse_meas_chunk(meas_chunk):
+            '''Extra parsing elements to allow for dumped dataframes logged over multilines.'''
+            meas_blocks = re.split(r'\n\s*\n', meas_chunk.strip('\n'))
+            meas_parts = []
+            for block in meas_blocks:
+                block = re.sub(r'\s*\\$', '', block, flags=re.MULTILINE)
+                meas_parts.append(pd.read_csv(io.StringIO(block), sep=r'\s+'))
+            return pd.concat(meas_parts, axis=1)
 
-                line_splitter_bool = all(a == '-' for a in line.strip())
-                if line_splitter_bool:
-                    line = ''
+        frames = []
+        log_df_parts = []
+        chunks = re.split(r'^-{10,}\s*$', log_text, flags=re.MULTILINE)
 
-                # split information into parts keeping the AEV as one unit
-                parts = re.split(r'([\w.,\/-]+)|(\[.+?\])', line)
-                if len(parts) == 0:
-                    continue
+        if ignore_final_measurement:
+            chunks = chunks[:-1]
 
-                parts = [elmnt.strip() for elmnt in parts if elmnt is not None]
-                parts = [elmnt for elmnt in parts if elmnt != '']
-                parts = parts[1:]
+        working_cols = None
+        working_metadata_cols = None
+        for meas_chunk in chunks:
+            meas_chunk = meas_chunk.strip('\n')
+            if not meas_chunk.strip():
+                continue
+            df_meas_chunk = _parse_meas_chunk(meas_chunk)
 
-                if len(parts) == 0:
-                    continue
-                num_parts = len(parts)
-                if num_parts != len(base_columns):
-                    while num_parts != len(base_columns):
-                        print('Need to set a column header')
-                        print(f'Options for columns are: {potential_col_names}')
-                        print(f'Please enter the number corresponding to the header required for '
-                              f'the column which contains the following value: '
-                              f'{parts[len(base_columns)]}')
-                        new_header_val = input('Enter the number for the new column header: ')
-                        while True:
-                            if not new_header_val.isnumeric():
-                                new_header_val = input('Enter the number for the new column header: ')
-                            elif 1 <= int(new_header_val) <= len(potential_col_names):
-                                break
-                            else:
-                                new_header_val = input('Enter the number for the new column header: ')
-                        base_columns.append(potential_col_names[new_header_val])
-                    columns_all_set = True
-                data = dict(zip(base_columns, parts))
-                log_to_df = pd.concat([log_to_df, pd.DataFrame.from_records(data, index=[0])],
-                                      ignore_index=True)
-                test_lines += 1
-                last_reported = 0
-                percent_prog = round((curr_line/num_lines)*100, 2)
-                if percent_prog != last_reported:
-                    last_reported = percent_prog
-                    print(f'Progress analysing log file: {percent_prog} %\r', end='', flush=True)
+            if working_cols is None:
+                working_cols = df_meas_chunk.columns
+                frames.append(df_meas_chunk)
+            elif set(working_cols) != set(df_meas_chunk.columns):
+                working_cols = df_meas_chunk.columns
+                log_df_parts.append(pd.concat(frames, ignore_index=True))
+                frames = []
+            else:
+                frames.append(df_meas_chunk)
+
+            if working_metadata_cols is None:
+                working_metadata_cols = [c for c in df_meas_chunk.columns if c in METADATA_COLUMNS]
+
+        if frames:
+            log_df_parts.append(pd.concat(frames, ignore_index=True))
+
+        log_to_df = log_df_parts[0]
+        log_to_df['Resid'] = log_to_df['Resid'].astype(int)
+        print(log_to_df)
+
+        if len(log_df_parts) > 1:
+            for part in log_df_parts[1:]:
+                print(part)
+                part['Resid'] = part['Resid'].astype(int)
+                log_to_df = log_to_df.merge(part, on=working_metadata_cols, how='left')
 
         self.df = log_to_df
-        print('Data recovered from log file')
-        print(f'Number of measurements read: {len(log_to_df)}')
+        print('>> Data recovered from log file')
+        print(f'>> Number of measurements read: {len(log_to_df)}')
+        log_to_df.to_csv('test.csv')
         return log_to_df
 
 
@@ -1444,17 +1429,22 @@ class Measure(object):
         if self.PDB_only:
             return 'restart_measure() function not callable when using PDB_only'
 
-        print('Restarting measurements')
+        print('>> Restarting measurements')
         # 1. Analyse the measures log file to create a list of files that were analysed
-        df_prev = self.recover_from_log(log_path=log_path)
-        print('Recovered measurement data from log file to workout which protein are left...')
+        self.recover_from_log(log_path=log_path)
+        print('>> Recovered measurement data from log file to workout which protein are left...')
 
         # remove the last protein from list incase it wasn't completed fully
         measured_proteins = list(self.df['Uniprot_Entry'])
+        print(self.df)
         if measured_proteins:
             final_protein = measured_proteins[-1]
             proteins_completed = list(set(measured_proteins))
             proteins_completed = [c for c in proteins_completed if c != final_protein]
+
+            # potentially worth removing final set of measurements from log file, however this
+            # won't propogate through as we keep final copy of a duplicate when calculating
+            # anyway.
 
             is_last_entry = self.df['Uniprot_Entry'] == final_protein
             self.df = self.df[~is_last_entry].reset_index(drop=True)
@@ -1476,7 +1466,7 @@ class Measure(object):
                   f'{log_path}, starting again from scratch')
 
         # 3. Restart the measure_dataframe() with the new file list
-        print(f'Continuing measurements. {len(self.df_input)} proteins to measure.')
+        print(f'>> Continuing measurements. {len(self.df_input)} proteins to measure.')
         self.measure_dataframe()
 
 
@@ -1903,130 +1893,6 @@ class Measure(object):
               f'have already been calculated.')
         print(f'>> Continuing measurements. {files_left_to_calc} proteins to measure.')
         self.measure_PDB_only()
-
-
-    def recover_from_log_PDB_only(self, log_path):
-        '''
-        Take the log file produced through running measure_PDB_only() and convert this to a csv
-
-        .. rubric:: Method
-
-        - Read in the log file (measure_log.txt) or other given name.
-        - Work out the columns from the header.
-        - If the headers can't be worked out, ask for input to match up columns.
-        - Read in data.
-        - Sets self.df to be the data output recovered from the log file.
-
-        :param log_path: the file name for the log file to convert
-        :type log_path: str
-        :returns: Dataframe containing all the measurements that were in the given log file
-        :rtype: pandas.DataFrame
-        '''
-        if not self.PDB_only:
-            return 'Function not callable.'
-
-        base_columns = ['PDB_Code', 'Chain', 'Resid']
-        log_to_df = pd.DataFrame(columns=base_columns)
-        log_path = os.path.join(self.outdir, log_path)
-        print(f'Recovering measured data from file: {log_path}')
-        print('WARNING: could take up to a few minutes depending on the number '
-              'of measurements completed.')
-
-        test_lines = 0
-        columns_all_set = False
-        potential_col_names = {str(i+1): m for i,m in enumerate(ALL_FEATURES)}
-        with open(log_path, "rb") as f:
-            num_lines = sum(1 for _ in f)
-        curr_line = 0
-
-        with open(log_path) as inf:
-            set_header_line = ''
-            dataframe_columns = []
-            for line in inf:
-                curr_line += 1
-                # check if it is a header line, check if doesn't start with number or -
-                if line[0].isalpha() or line[0] == ' ':
-                    if line != set_header_line:
-                        parts = line.split()
-                        # check that columns have been written to the log file correctly
-                        if len(parts) <= 3 and not columns_all_set:
-                            print('Columns were not set correctly in the log file.')
-                            print(f'The first 6 columns are assumed to be: {base_columns}')
-                            continue
-                        elif len(parts) >= 3 and not columns_all_set:
-                            # if all seems correct with the writing check that all the columns can be found in the current columns, if not, add in
-                            for part in parts:
-                                if part not in base_columns:
-                                    base_columns.append(part)
-                                if part not in dataframe_columns:
-                                    dataframe_columns.append(part)
-                                    if len(log_to_df) != 0:
-                                        log_to_df[part] = None
-                            continue
-
-                line_splitter_bool = all(a == '-' for a in line.strip())
-                if line_splitter_bool:
-                    line = ''
-
-                # split information into parts keeping the AEV as one unit
-                parts = re.split(r'([\w.,\/-]+)|(\[.+?\])', line)
-                if len(parts) == 0:
-                    continue
-                parts = [elmnt.strip() for elmnt in parts if elmnt is not None]
-                parts = [elmnt for elmnt in parts if elmnt != '']
-                parts = parts[1:]
-
-                if len(parts) == 0:
-                    continue
-                num_parts = len(parts)
-
-                # Case 1: Setting the columns when the columns have been messed up and aren't the same as the data in the log file
-                if num_parts > len(base_columns):
-                    while num_parts != len(base_columns):
-                        print('Need to set a column header')
-                        if len(potential_col_names) != 0:
-                            print(f'Options for columns are: {potential_col_names}')
-                            print(f'Please enter the number corresponding to the header required '
-                                  f'for the column which contains the following value: '
-                                  f'{parts[len(base_columns)]}')
-                            new_header_val = input('Enter the number for the new column header: ')
-                            while True:
-                                if not new_header_val.isnumeric():
-                                    new_header_val = input('Enter the number for the new column header: ')
-                                elif 1 <= int(new_header_val) <= len(potential_col_names):
-                                    break
-                                else:
-                                    new_header_val = input('Enter the number for the new column header: ')
-                            if new_header_val == '7':
-                                new_header_name = input('Other selected, please enter a unique name for the column: ')
-                                base_columns.append(new_header_name)
-                            else:
-                                base_columns.append(potential_col_names[new_header_val])
-                                del potential_col_names[new_header_val]
-                        else:
-                            new_header = input(f'No more suggested columns available, please enter '
-                                               f'your column name for the column containing this '
-                                               f'value:  {parts[len(base_columns)]}')
-                            base_columns.append(new_header)
-                    columns_all_set = True
-                data = dict(zip(base_columns, parts))
-                for col in dataframe_columns:
-                    if col not in data:
-                        data[col] = None
-
-                log_to_df = pd.concat([log_to_df, pd.DataFrame.from_records(data, index=[0])],
-                                      ignore_index=True)
-                test_lines += 1
-                last_reported = 0
-                percent_prog = round((curr_line/num_lines)*100, 2)
-                if percent_prog != last_reported:
-                    last_reported = percent_prog
-                    print(f'Progress analysing log file: {percent_prog} %\r', end='', flush=True)
-
-        self.df = log_to_df
-        print('Data recovered from log file')
-        print(f'Number of measurements read: {len(log_to_df)}')
-        return log_to_df
 
 
     def _cleanup_calculation_files(self):

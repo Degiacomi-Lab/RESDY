@@ -331,7 +331,7 @@ class Test_Measure(unittest.TestCase):
                         parallel=True,
                         include_modified=False)
         M.restart_measure_data()
-    
+
     def test_recovery(self):
         print('-> Test recovering data')
         M = RD.Measure(df_input=self.df_prot,
@@ -339,7 +339,11 @@ class Test_Measure(unittest.TestCase):
                         features_dict={'das': {}},
                         parallel=True,
                         include_modified=False)
-        M.recover_from_log('measure_log.txt')
+        df_recover = M.recover_from_log('measure_log.txt')
+        self.assertTrue(len(set(list(df_recover['Uniprot_Entry']))), 5)
+
+        #df_recover = M.recover_from_log('measure_log.txt', ignore_final_measurement=True)
+        #self.assertTrue(len(set(list(df_recover['Uniprot_Entry']))), 4)
 
     def test_min_dist_other_chain(self):
         # metadata column: NaN for one chain, a distance otherwise, no row without an anchor
@@ -579,7 +583,8 @@ class Test_Feature_Settings(unittest.TestCase):
 
         M._write_settings()
         with open(os.path.join(self.outdir, MEASURE_SETTINGS_FILE)) as fh:
-            self.assertEqual(json.load(fh), settings)
+            meas_json = json.load(fh)
+            self.assertEqual(meas_json['measurements'], settings)
         M._check_settings()
         changed = RD.Measure(df_input=df, outdir=self.outdir,
                              features_dict={'sasa': {'probe': 1.4}, 'das': {}})
