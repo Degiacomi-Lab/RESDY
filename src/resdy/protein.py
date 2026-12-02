@@ -11,7 +11,6 @@ from functools import partial
 from contextlib import redirect_stdout
 import multiprocessing as mp
 from multiprocessing import cpu_count
-from multiprocessing.pool import Pool
 from collections import OrderedDict
 import requests
 import pandas as pd
@@ -709,8 +708,10 @@ class PDB(object):
                             method_obtained = r.get('Method', '')
                             resolution = r.get('Resolution', '')
                             chains = r.get('Chains', '')
+                            org_name = r.get('Organism_Name', '')
+                            org_taxid = r.get('Organism_TaxID', '')
                             items.append([r['Uniprot_Entry'], r['PDB_Code'], method_obtained,
-                                        resolution, chains])
+                                        resolution, chains, org_name, org_taxid])
                         else:
                             items.append([r['PDB_Code']])
                     except Exception as e:
@@ -792,11 +793,11 @@ class PDB(object):
         print_statements = []
         start_time = time.time()
         if not self.PDB_only:
-            uniprot_code, pdb_code, method_obtained, resolution, chains = row_details
+            uniprot_code, pdb_code, method_obtained, resolution, chains, org_name, org_taxid = row_details
         else:
             pdb_code, = row_details
             uniprot_code = 'Running PDB only'
-            method_obtained, resolution, chains = '', '', ''
+            method_obtained, resolution, chains, org_name, org_taxid = '', '', '', '', ''
 
         print_statements.append(f'>> Start file curation for uniprot: '
                                 f'{uniprot_code}, pdb code: {pdb_code}')
@@ -838,7 +839,8 @@ class PDB(object):
                     print_statements.append(f">> curated {pdb_code} PDB found, continuing...")
                     if not self.PDB_only:
                         data = {'Uniprot_Entry': uniprot_code, 'PDB_Code': pdb_code,
-                                'Method': 'Predicted', 'Resolution': np.nan, 'Chains': "A"}
+                                'Method': 'Predicted', 'Resolution': np.nan, 'Chains': 'A',
+                                'Organism_Name': org_name, 'Organism_TaxID': org_taxid}
                     else:
                         data = {'PDB_Code': pdb_code}
 
@@ -884,7 +886,8 @@ class PDB(object):
             if pdb_data_present:
                 if not self.PDB_only:
                     data = {'Uniprot_Entry': uniprot_code, 'PDB_Code': pdb_code,
-                            'Method': 'Predicted', 'Resolution': np.nan, 'Chains': 'A'}
+                            'Method': 'Predicted', 'Resolution': np.nan, 'Chains': 'A',
+                            'Organism_Name': org_name, 'Organism_TaxID': org_taxid}
                 else:
                     data = {'PDB_Code': pdb_code}
 
@@ -946,7 +949,8 @@ class PDB(object):
                             print_statements.append(out_print_trap_check.getvalue())
                         data = {'Uniprot_Entry': uniprot_code, 'PDB_Code': pdb_code,
                                 'Method': method_obtained, 'Resolution': resolution,
-                                'Chains': '/'.join(chains), 'Largest_Gap': np.nan}
+                                'Chains': '/'.join(chains), 'Largest_Gap': np.nan,
+                                'Organism_Name': org_name, 'Organism_TaxID': org_taxid}
                     else:
                         data = {'PDB_Code': pdb_code}
 
@@ -977,7 +981,8 @@ class PDB(object):
                                                                            chains)
                         data = {'Uniprot_Entry': uniprot_code, 'PDB_Code': pdb_code,
                                 'Method': method_obtained, 'Resolution': resolution,
-                                'Chains': '/'.join(chains), 'Largest_Gap': largest_gap}
+                                'Chains': '/'.join(chains), 'Largest_Gap': largest_gap,
+                                'Organism_Name': org_name, 'Organism_TaxID': org_taxid}
                         data = data | align_dets
                     else:
                         largest_gap, align_dets = self.clean_and_split_pdb(pdb_code)

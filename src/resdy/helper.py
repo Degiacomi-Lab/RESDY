@@ -16,7 +16,8 @@ MIN_BIOBOX_VERSION = (2, 0, 0)
 METADATA_COLUMNS = ('Uniprot_Entry', 'PDB_Code', 'Chain', 'Resid', 'Method', 'Resolution',
                     'Source', 'Modified', 'class', 'Class', 'PLDDT', 'Largest_Gap',
                     'Min_Dist_Other_Chain', 'num_structures', 'numbering', 'Dist_To_Modelled',
-                    'Dist_To_Nearest_Terminus', 'In_Modelled_Region', 'Anchor')
+                    'Dist_To_Nearest_Terminus', 'In_Modelled_Region', 'Anchor',
+                    'Organism_Name', 'Organism_TaxID')
 
 # Prefixes of the provenance columns that Analysis.add_metadata_to_measures joins onto the
 # measurements table, one per curation log. Any column which carries one of these prefixes
