@@ -192,7 +192,7 @@ class Uniprot(object):
                          'Method': 'Predicted', 'Resolution': np.nan, 'Chains': np.nan,
                          'Organism_Name': org_name, 'Organism_TaxID': org_taxid})
 
-                prot_data = pd.concat([prot_data, pd.DataFrame.from_records(data, index=[0])],
+                prot_data = pd.concat([prot_data, pd.DataFrame(data, index=[0])],
                                     ignore_index=True)
 
             except Exception as e:
@@ -235,7 +235,7 @@ class Uniprot(object):
                     if data is not None:
                         data = data | self.get_pdb_organism_details(pdb_code, uniprot_code)
                         prot_data = pd.concat([prot_data,
-                                               pd.DataFrame.from_records(data, index=[0])],
+                                               pd.DataFrame(data, index=[0])],
                                             ignore_index=True)
 
             except Exception as e:
@@ -367,7 +367,7 @@ class Uniprot(object):
 
                     d = {'Uniprot_Entry': uniprot_code, 'PDB_Code': pdb_code,
                          'Method': 'Predicted', 'Resolution': np.nan, 'Chains': np.nan}
-                    self.df = pd.concat([self.df, pd.DataFrame.from_records(d, index=[0])],
+                    self.df = pd.concat([self.df, pd.DataFrame(d, index=[0])],
                                         ignore_index=True)
 
                 else:

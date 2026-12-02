@@ -102,19 +102,19 @@ class STRUCTURE():
             return pd.DataFrame(columns=['Chain', 'Resid', 'curvature'])
 
         try:
-            melodia_results.rename({'chain': 'Chain',
-                                    'order': 'Resid'},
-                                   axis="columns", inplace = True)
+            melodia_results = melodia_results.rename({'chain': 'Chain',
+                                                      'order': 'Resid'},
+                                                     axis="columns")
             lys_results = melodia_results['name'].isin((self.aa_properties['non_modified_codes'] +
                                                         self.aa_properties['modified_codes']))
             df_melodia = melodia_results[lys_results].copy()
-            df_melodia.reset_index(inplace=True, drop=True)
+            df_melodia = df_melodia.reset_index(drop=True)
             list_modified = list(a in self.aa_properties['modified_codes'] for
                                  a in list(df_melodia['name']))
             cols_to_drop = ['code', 'id', 'model', 'curvature', 'writhing',
                             'torsion', 'phi', 'psi', 'name', 'arc_length']
             cols_to_drop = [col for col in cols_to_drop if col not in self.melodia_features]
-            df_melodia.drop(labels=cols_to_drop, axis = 'columns', inplace=True)
+            df_melodia = df_melodia.drop(labels=cols_to_drop, axis = 'columns')
             if self.include_modified:
                 df_melodia['Modified'] = list_modified
 

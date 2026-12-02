@@ -128,10 +128,10 @@ class PKAANI():
                                       'Chain': chains,
                                       'pkaANI':pkas})
 
-            df_pkaani.sort_values(by=['pkaANI'], inplace=True)
+            df_pkaani = df_pkaani.sort_values(by=['pkaANI'])
             df_pkaani = df_pkaani.dropna()
             df_pkaani = df_pkaani.drop_duplicates(subset=None, keep='first',
-                                                  inplace=False, ignore_index=True)
+                                                  ignore_index=True)
         except Exception as e:
             if self.record_errors:
                 report_error_to_file('pkaANI 4', path, str(e), self.error_filename)

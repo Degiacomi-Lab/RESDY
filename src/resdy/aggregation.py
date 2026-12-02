@@ -438,7 +438,7 @@ class Aggregation:
         top_n_features = list(df_std.index.values[:self.num_sd_aev_features])
         aev_cols = [a for a in self.df_measurements.columns if 'AEV_' in a]
         cols_to_remove = [a for a in aev_cols if a not in top_n_features]
-        self.df_measurements.drop(cols_to_remove, axis=1, inplace=True)
+        self.df_measurements = self.df_measurements.drop(cols_to_remove, axis=1)
         print(f'>> Removed {len(cols_to_remove)} from AEVs, {len(top_n_features)} '
               f'kept instead of the AEVs.')
 
@@ -471,7 +471,7 @@ class Aggregation:
 
         cols_to_remove = [a for a in self.df_measurements.columns if ('AEV_' in a)
                           and (a not in columns_to_keep)]
-        self.df_measurements.drop(cols_to_remove, axis=1, inplace=True)
+        self.df_measurements = self.df_measurements.drop(cols_to_remove, axis=1)
         print(f'>> VIF analysis reduced AEV dimensions from {len(aev_cols)} '
               f'to {len(columns_to_keep)}')
 
@@ -491,7 +491,7 @@ class Aggregation:
 
         variance_data = self.aev_reducer.explained_variance_ratio_
 
-        self.df_measurements.drop(aev_col_names, axis=1, inplace=True)
+        self.df_measurements = self.df_measurements.drop(aev_col_names, axis=1)
         df_out = pd.DataFrame(pca_data)
         df_out = df_out.add_prefix('AEV_')
         self.df_measurements = pd.concat([self.df_measurements, df_out], axis=1)

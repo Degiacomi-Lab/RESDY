@@ -30,6 +30,7 @@ class Test_Uniprot(unittest.TestCase):
         self.UP.from_organism(code='UP000007445', reviewed_only=True)
         self.assertEqual(len(self.UP.df), 4)
         self.UP.from_organism(code='UP000007445', reviewed_only=False)
+        print(self.UP.df)
         self.assertEqual(len(self.UP.df), 5)
 
     def test_get_protein_data(self):

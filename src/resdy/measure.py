@@ -1114,8 +1114,8 @@ class Measure(object):
             for opt_col in ['Modified', 'Anchor']:
                 if opt_col in self.df.columns:
                     key_cols.append(opt_col)
-            self.df.drop_duplicates(subset=key_cols, keep='first',
-                                    inplace=True, ignore_index=True)
+            self.df = self.df.drop_duplicates(subset=key_cols, keep='first',
+                                              ignore_index=True)
             print('\n>> Removed duplicates from measurement dataframe.')
         except Exception as e_dups:
             print(f'\n>> Failed to remove duplicates from measurement dataframe: {str(e_dups)}')
@@ -1634,8 +1634,8 @@ class Measure(object):
             for opt_col in ['Modified', 'Anchor']:
                 if opt_col in self.df.columns:
                     key_cols.append(opt_col)
-            self.df.drop_duplicates(subset=key_cols, keep='first',
-                                    inplace=True, ignore_index=True)
+            self.df = self.df.drop_duplicates(subset=key_cols, keep='first',
+                                              ignore_index=True)
             print('\n>> Removed duplicates from measurement dataframe.')
         except Exception as e_du:
             print(f'\n>> Failed to remove duplicates from measurement dataframe: {str(e_du)}')
