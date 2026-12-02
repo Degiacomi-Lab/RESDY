@@ -1,90 +1,41 @@
 {
-  "0005856": {
+  "0005829": {
     "uniprot": [
-      "Q16825"
-    ],
-    "name": "cytoskeleton"
-  },
-  "0004725": {
-    "uniprot": [
-      "Q16825"
-    ],
-    "name": "protein tyrosine phosphatase activity"
-  },
-  "0035332": {
-    "uniprot": [
-      "Q16825"
-    ],
-    "name": "positive regulation of hippo signaling"
-  },
-  "0006470": {
-    "uniprot": [
-      "Q16825"
-    ],
-    "name": "protein dephosphorylation"
-  },
-  "0070062": {
-    "uniprot": [
-      "P02185",
+      "P10724",
+      "P40616",
       "P0CG48"
     ],
-    "name": "extracellular exosome"
+    "name": "cytosol"
   },
-  "0016528": {
+  "0008784": {
     "uniprot": [
-      "P02185"
+      "P10724"
     ],
-    "name": "sarcoplasm"
+    "name": "alanine racemase activity"
   },
-  "0020037": {
+  "0030170": {
     "uniprot": [
-      "P02185"
+      "P10724"
     ],
-    "name": "heme binding"
+    "name": "pyridoxal phosphate binding"
   },
-  "0098809": {
+  "0030632": {
     "uniprot": [
-      "P02185"
+      "P10724"
     ],
-    "name": "nitrite reductase activity"
+    "name": "D-alanine biosynthetic process"
   },
-  "0019825": {
+  "0009252": {
     "uniprot": [
-      "P02185"
+      "P10724"
     ],
-    "name": "oxygen binding"
-  },
-  "0005344": {
-    "uniprot": [
-      "P02185"
-    ],
-    "name": "oxygen carrier activity"
-  },
-  "0004601": {
-    "uniprot": [
-      "P02185"
-    ],
-    "name": "peroxidase activity"
-  },
-  "0019430": {
-    "uniprot": [
-      "P02185"
-    ],
-    "name": "removal of superoxide radicals"
+    "name": "peptidoglycan biosynthetic process"
   },
   "0005737": {
     "uniprot": [
       "P40616"
     ],
     "name": "cytoplasm"
-  },
-  "0005829": {
-    "uniprot": [
-      "P40616",
-      "P10724",
-      "P0CG48"
-    ],
-    "name": "cytosol"
   },
   "0005794": {
     "uniprot": [
@@ -176,29 +127,78 @@
     ],
     "name": "vesicle-mediated transport"
   },
-  "0008784": {
+  "0005856": {
     "uniprot": [
-      "P10724"
+      "Q16825"
     ],
-    "name": "alanine racemase activity"
+    "name": "cytoskeleton"
   },
-  "0030170": {
+  "0004725": {
     "uniprot": [
-      "P10724"
+      "Q16825"
     ],
-    "name": "pyridoxal phosphate binding"
+    "name": "protein tyrosine phosphatase activity"
   },
-  "0030632": {
+  "0035332": {
     "uniprot": [
-      "P10724"
+      "Q16825"
     ],
-    "name": "D-alanine biosynthetic process"
+    "name": "positive regulation of hippo signaling"
   },
-  "0009252": {
+  "0006470": {
     "uniprot": [
-      "P10724"
+      "Q16825"
     ],
-    "name": "peptidoglycan biosynthetic process"
+    "name": "protein dephosphorylation"
+  },
+  "0070062": {
+    "uniprot": [
+      "P02185",
+      "P0CG48"
+    ],
+    "name": "extracellular exosome"
+  },
+  "0016528": {
+    "uniprot": [
+      "P02185"
+    ],
+    "name": "sarcoplasm"
+  },
+  "0020037": {
+    "uniprot": [
+      "P02185"
+    ],
+    "name": "heme binding"
+  },
+  "0098809": {
+    "uniprot": [
+      "P02185"
+    ],
+    "name": "nitrite reductase activity"
+  },
+  "0019825": {
+    "uniprot": [
+      "P02185"
+    ],
+    "name": "oxygen binding"
+  },
+  "0005344": {
+    "uniprot": [
+      "P02185"
+    ],
+    "name": "oxygen carrier activity"
+  },
+  "0004601": {
+    "uniprot": [
+      "P02185"
+    ],
+    "name": "peroxidase activity"
+  },
+  "0019430": {
+    "uniprot": [
+      "P02185"
+    ],
+    "name": "removal of superoxide radicals"
   },
   "0022626": {
     "uniprot": [

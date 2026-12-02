@@ -1,0 +1,10 @@
+Missing atoms or failed protonation for GLN 531 E (BBN) -- please check the structure
+Group (BBN) for  2416-   N   531-GLN (E) [ -17.690  -17.601   18.077] N
+Expected 2 interaction atoms for acids, found:
+                 0-  H1   531-GLN (E) [ -17.685  -18.611   18.064] H
+                 0-  H2   531-GLN (E) [ -16.754  -17.258   17.913] H
+              2416-   N   531-GLN (E) [ -17.690  -17.601   18.077] N
+Expected 2 interaction atoms for bases, found:
+                 0-  H1   531-GLN (E) [ -17.685  -18.611   18.064] H
+                 0-  H2   531-GLN (E) [ -16.754  -17.258   17.913] H
+              2416-   N   531-GLN (E) [ -17.690  -17.601   18.077] N

@@ -251,7 +251,6 @@ class AEV():
             return df_aevs
 
         # 4: if everything has worked, return the dataframe with the AEVs for the protein
-        print(df_aevs)
         return df_aevs
 
 
