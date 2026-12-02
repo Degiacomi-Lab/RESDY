@@ -300,3 +300,22 @@ on all feasible proteins within this. This feature is potentially very useful if
 to add in memory intensive features to the codebase. To use, simply pass 
 ``big_protein_mode=True`` to the initialisation of :class:`Measures <resdy.measures.PDB>`.
 
+
+How much data is collected when running the RESDY codebase?
+-----------------------------------------------------------
+
+The amount of data produced varies vastly depending on the number of proteins or size of the
+proteome that you are studying with this code. This will also vary at each stage within the
+code. Uniprot produces minimal data. Protein will produce significant amounts of data, in the
+order of tens of GBs of data. Measures will depend on the features given. Scalar quantities
+such as pKa, depth or sasa will leave a relatively small output file. When including vector
+features such as AEVs of ESM-2 embeddings, this will increase the file size to be around a GB.
+
+
+How much memory is required to run the RESDY codebase?
+------------------------------------------------------
+
+RESDY should be able to run with whatever setup you have got up to the analysis stage. At this
+point, all measurements will be read into memory and so this may constrain the proportion of
+data you are able to analyse at one time. This is unlikely to become an issue unless you are
+working on enormous datasets.
