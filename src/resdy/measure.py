@@ -973,13 +973,11 @@ class Measure(object):
         :type df_currentfile: Pandas DataFrame
         '''
         self._ensure_logger()
-        with pd.option_context('display.max_columns', None,
-                               'display.max_rows', None,
-                               'display.max_colwidth', None,
-                               'display.width', None,
-                               'max_seq_items', None):
-            self.logger.info(df_currentfile)
-            self.logger.info('-' * 74)
+        self.logger.info(df_currentfile.to_json(orient="records",
+                                                lines=True,
+                                                default_handler=str)
+        )
+        self.logger.info('-' * 74)
 
 
     def measure_dataframe(self):
@@ -1370,10 +1368,16 @@ class Measure(object):
         working_cols = None
         working_metadata_cols = None
         for meas_chunk in chunks:
-            meas_chunk = meas_chunk.strip('\n')
-            if not meas_chunk.strip():
-                continue
-            df_meas_chunk = _parse_meas_chunk(meas_chunk)
+            meas_chunk = meas_chunk.split('\n')
+
+            m_c_records = []
+            for line in meas_chunk:
+                try:
+                    m_c_records.append(json.loads(line))
+                except json.JSONDecodeError:
+                    # skip partial/corrupt line
+                    continue
+            df_meas_chunk = pd.DataFrame(m_c_records)
 
             if working_cols is None:
                 working_cols = df_meas_chunk.columns
@@ -1393,11 +1397,9 @@ class Measure(object):
 
         log_to_df = log_df_parts[0]
         log_to_df['Resid'] = log_to_df['Resid'].astype(int)
-        print(log_to_df)
 
         if len(log_df_parts) > 1:
             for part in log_df_parts[1:]:
-                print(part)
                 part['Resid'] = part['Resid'].astype(int)
                 log_to_df = log_to_df.merge(part, on=working_metadata_cols, how='left')
 

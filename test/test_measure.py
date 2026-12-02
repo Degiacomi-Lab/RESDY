@@ -342,8 +342,8 @@ class Test_Measure(unittest.TestCase):
         df_recover = M.recover_from_log('measure_log.txt')
         self.assertTrue(len(set(list(df_recover['Uniprot_Entry']))), 5)
 
-        #df_recover = M.recover_from_log('measure_log.txt', ignore_final_measurement=True)
-        #self.assertTrue(len(set(list(df_recover['Uniprot_Entry']))), 4)
+        df_recover = M.recover_from_log('measure_log.txt', ignore_final_measurement=True)
+        self.assertTrue(len(set(list(df_recover['Uniprot_Entry']))), 4)
 
     def test_min_dist_other_chain(self):
         # metadata column: NaN for one chain, a distance otherwise, no row without an anchor
