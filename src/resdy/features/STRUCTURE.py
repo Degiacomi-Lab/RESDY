@@ -53,7 +53,8 @@ class STRUCTURE():
         else:
             self.record_errors = False
         if self.melodia_features == ['all']:
-            self.melodia_features = ['curvature', 'writhing', 'torsion', 'arc_length', 'phi', 'psi']
+            self.melodia_features = ['curvature', 'writhing', 'torsion',
+                                     'arc_length', 'phi', 'psi']
 
 
     def _setup(self):
@@ -95,17 +96,21 @@ class STRUCTURE():
                 melodia_results = melodia_results.to_frame().T
 
         except Exception as e:
-            if self.record_errors: report_error_to_file('Melodia 1', path, str(e), self.error_filename)
+            if self.record_errors:
+                report_error_to_file('Melodia 1', path, str(e), self.error_filename)
             print(f'Melodia 1: Error processing input file - {path} with error: {e}')
             return pd.DataFrame(columns=['Chain', 'Resid', 'curvature'])
 
         try:
-            melodia_results.rename({"chain": "Chain", "order": "Resid"}, axis="columns", inplace = True)
+            melodia_results.rename({'chain': 'Chain',
+                                    'order': 'Resid'},
+                                   axis="columns", inplace = True)
             lys_results = melodia_results['name'].isin((self.aa_properties['non_modified_codes'] +
                                                         self.aa_properties['modified_codes']))
             df_melodia = melodia_results[lys_results].copy()
             df_melodia.reset_index(inplace=True, drop=True)
-            list_modified = list(a in self.aa_properties['modified_codes'] for a in list(df_melodia['name']))
+            list_modified = list(a in self.aa_properties['modified_codes'] for
+                                 a in list(df_melodia['name']))
             cols_to_drop = ['code', 'id', 'model', 'curvature', 'writhing',
                             'torsion', 'phi', 'psi', 'name', 'arc_length']
             cols_to_drop = [col for col in cols_to_drop if col not in self.melodia_features]

@@ -103,13 +103,15 @@ class LEGOLAS():
             reading the file again. It is read from ``path`` when None.
         :type M: biobox.Molecule, None
         '''
-        # 1: Load in the structure and locate all the NZ atoms within the lysines, calculate the list of chains and list of resids to go with this
+        # 1: Load in the structure and locate all the NZ atoms within the lysines,
+        # calculate the list of chains and list of resids to go with this.
         try:
             if M is None:
                 M = bb.Molecule()
                 M.import_pdb(path, include_hetatm=True)
 
-            result_filename = os.path.join(self.legolas_output_path, path.split(f'{os.sep}')[-1].split('.')[0] + '_cs.csv')
+            result_filename = os.path.join(self.legolas_output_path,
+                                           path.split(f'{os.sep}')[-1].split('.')[0] + '_cs.csv')
 
             match self.cache_policy:
                 case 'auto':
@@ -142,16 +144,21 @@ class LEGOLAS():
                                                     self.aa_properties['non_modified_codes'],
                                                     'N', use_resname=True, get_index=True)[1]
 
-            list_modified = list(a in self.aa_properties['modified_codes'] for a in list(M_n.data['resname']))
-            df_legolas = M_n.data[['resid', 'chain', 'resname']]
-            if self.include_modified: df_legolas = df_legolas.assign(**{'Modified': list_modified})
+            list_modified = list(a in self.aa_properties['modified_codes'] for
+                                 a in list(M_n.data['resname']))
+            df_legolas = M_n.data[['resid', 'chain', 'name', 'resname']]
+            if self.include_modified:
+                df_legolas = df_legolas.assign(**{'Modified': list_modified})
 
         except Exception as e:
-            print(f'Legolas: 1 - could not load and identify the NZ atoms within the lysines of the structure: {e}')
-            if self.record_errors: report_error_to_file('LEGOLAS 1', path, str(e), self.error_filename)
-            return pd.DataFrame(columns=['Chain', 'Resid', 'legolas'])
+            print(f'Legolas: 1 - could not load and identify the NZ atoms within the '
+                  f'lysines of the structure: {e}')
+            if self.record_errors:
+                report_error_to_file('LEGOLAS 1', path, str(e), self.error_filename)
+            return pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'legolas'])
 
-        # 2: change location to legolas directory and run the legolas program on the specified pdb before changing back to working directory
+        # 2: change location to legolas directory and run the legolas program on the
+        # specified pdb before changing back to working directory.
         try:
             if modified_struc:
                 pdb_absolute_path = f'{tmp__file_stem}.pdb'
@@ -160,11 +167,13 @@ class LEGOLAS():
                 pdb_absolute_path = os.path.join(os.getcwd(), path)
                 result_filename = path.split(f'{os.sep}')[-1].split('.')[0] + '_cs.csv'
             if not reuse_legolas:
-                subprocess.run([sys.executable, self.legolas_prog, pdb_absolute_path, '-atype', 'N'], check=True)
+                subprocess.run([sys.executable, self.legolas_prog,
+                                pdb_absolute_path, '-atype', 'N'],
+                               check=True)
             else:
                 result_filename = os.path.join(self.legolas_output_path, result_filename)
             df_nmr = pd.read_csv(result_filename)
-            
+
             legolas_res_key = {'0': 'ALA', '1': 'ARG', '2': 'ASN', '3': 'ASP', '4': 'CYS',
                                '5': 'GLU', '6': 'GLN', '7': 'GLY', '8': 'HIS', '9': 'ILE',
                                '10': 'LEU', '11': 'LYS', '12': 'MET', '13': 'PHE', '14': 'PRO',
@@ -179,25 +188,40 @@ class LEGOLAS():
                 if modified_struc:
                     os.remove(f'{tmp__file_stem}.pdb')
 
-            df_legolas = df_legolas.assign(**{'_of_interest':[i in set(idx_n_res_interest) for i in range(len(df_legolas))]})
+            df_legolas = df_legolas.assign(**{'_of_interest':[i in set(idx_n_res_interest) for
+                                                              i in range(len(df_legolas))]})
 
             if len(df_legolas) != len(df_nmr):
                 rows_to_drop = []
                 for i, r in df_legolas.iterrows():
-                    # LEGOLAS only calculates backbone 15N NMR => exactly 1 measurement per residue, any mismatches are gaps in sequence
+                    # LEGOLAS only calculates backbone 15N NMR => exactly 1 measurement per
+                    # residue, any mismatches are gaps in sequence.
                     if r['resname'] != legolas_res_key[int(df_nmr['RESIDUE_ID'].iloc[i])]:
                         rows_to_drop.append(i)
                 df_legolas = df_legolas.drop(index=rows_to_drop).reset_index(drop=True)
-            df_legolas = pd.concat([df_legolas, df_nmr.loc[:, ~df_nmr.columns.str.contains('^Unnamed')]], axis=1)
+            df_legolas = pd.concat([df_legolas,
+                                    df_nmr.loc[:, ~df_nmr.columns.str.contains('^Unnamed')]],
+                                   axis=1)
 
-            df_legolas = df_legolas[df_legolas['_of_interest']].drop(columns=['_of_interest', 'resname', 'ATOM_TYPE', 'RESIDUE_ID', 'CHEMICAL_SHIFT_STD'])
-            df_legolas = df_legolas.rename(columns={'CHEMICAL_SHIFT': 'legolas', 'chain': 'Chain', 'resid': 'Resid'})
+            df_legolas = df_legolas[df_legolas['_of_interest']].drop(columns=['_of_interest',
+                                                                              'resname',
+                                                                              'ATOM_TYPE',
+                                                                              'RESIDUE_ID',
+                                                                              'CHEMICAL_SHIFT_STD'])
+
+            df_legolas = df_legolas.rename(columns={'CHEMICAL_SHIFT': 'legolas',
+                                                    'chain': 'Chain',
+                                                    'resid': 'Resid',
+                                                    'name': 'Anchor'})
 
         except Exception as e:
-            print(f'Legolas 2: Failed to run the legolas program and extract the 15N nmr shifts for the protein: {e}')
-            if self.record_errors: report_error_to_file('LEGOLAS 2', path, str(e), self.error_filename)
-            return pd.DataFrame(columns=['Chain', 'Resid', 'legolas'])
+            print(f'Legolas 2: Failed to run the legolas program and extract the 15N '
+                  f'nmr shifts for the protein: {e}')
+            if self.record_errors:
+                report_error_to_file('LEGOLAS 2', path, str(e), self.error_filename)
+            return pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'legolas'])
 
+        print(df_legolas)
         return df_legolas.reset_index(drop=True)
 
 

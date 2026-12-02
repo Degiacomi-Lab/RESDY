@@ -71,10 +71,13 @@ def _accepts_molecule(calculate):
         return False
 
 
-#: Features requested by the 'all' shorthand in ``features_dict``.
+# Features requested by the 'all' shorthand in ``features_dict``.
 ALL_FEATURES = ['propka', 'pkaANI', 'sasa', 'depth', 'aev', 'seqcharge', 'legolas',
                 'melodia', 'frustration', 'density', 'das', 'flexibility', 'evolution',
                 'rmsf']
+
+# Features that use a gpu within their calculations
+GPU_FEATURES = ['aev', 'evolution', 'legolas']
 
 
 class Measure(object):
@@ -177,14 +180,14 @@ class Measure(object):
             available will be used. Otherwise it will try and use the number of cores given
             if this is possible.
         :type num_cores: int
-        :param parallel_timeout: Seconds a single structure may take in a parallel worker
-            before the run is treated as stalled. The timeout is on the wait for the next
-            result rather than on the run as a whole, so a long measurement campaign is not
-            interrupted as long as it keeps producing results. A worker that stops making
-            progress raises a RuntimeError instead of blocking the run forever, which is what
-            a bare ``Pool`` does when a worker deadlocks or is killed. Raise it for features
-            that are slow per structure, or set it to None to wait indefinitely. Ignored when
-            not running in parallel.
+        :param parallel_timeout: Seconds a set of structures for a given Uniprot Code may
+            take in a parallel worker before the run is treated as stalled. The timeout is
+            on the wait for the next result rather than on the run as a whole, so a long
+            measurement campaign is not interrupted as long as it keeps producing results.
+            A worker that stops making progress raises a RuntimeError instead of blocking
+            the run forever, which is what a bare ``Pool`` does when a worker deadlocks or
+            is killed. Raise it for features that are slow per structure, or set it to None
+            to wait indefinitely. Ignored when not running in parallel.
         :type parallel_timeout: int, float, None
         :param big_protein_mode: Toggleable option to help machines cope with measuring features
             for many large proteins at the same time which would all need to be loaded into memory.
@@ -208,6 +211,8 @@ class Measure(object):
             takes that output whatever its age.
         :type cache_policy: str
         '''
+        self.outdir = outdir
+        os.makedirs(outdir, exist_ok=True)
 
         self.activate_log = False
         if activate_log:
@@ -224,8 +229,6 @@ class Measure(object):
 
             self.logger.addHandler(handler)
 
-        self.outdir = outdir
-        os.makedirs(outdir, exist_ok=True)
         self.df_input = df_input
         if struc_dir == '' or struc_dir is None:
             self.folder = os.path.join(outdir, "curated")
@@ -471,20 +474,31 @@ class Measure(object):
         d = M.data
         resname = d['resname'].astype(str).str.strip().to_numpy()
         name = d['name'].astype(str).str.strip().to_numpy()
+
         anchor = (np.isin(resname, self.aa_properties['non_modified_codes'])
                     & np.isin(name, self.aa_properties['atom_select_names_nonmod']))
         if self.include_mod:
             anchor |= (np.isin(resname, self.aa_properties['modified_codes'])
                         & np.isin(name, self.aa_properties['atom_select_names_modified']))
+
         protein = (PROTEIN_RESNAMES | set(self.aa_properties['non_modified_codes'])
                     | set(self.aa_properties['modified_codes']))
 
-        dist_modified = distance_to_modified(d['chain'].to_numpy(), resname,
-                                    d['atomtype'].to_numpy(), d['occupancy'].to_numpy(),
-                                    M.points, anchor, protein)
-        dist_termini = distance_to_nearest_termini(d['chain'].to_numpy(), resname,
-                                            d['atomtype'].to_numpy(), M.points, anchor,
-                                            d['resid'].to_numpy())
+        dist_modified = distance_to_modified(chain=d['chain'].to_numpy(),
+                                             resname=resname,
+                                             element=d['atomtype'].to_numpy(),
+                                             occupancy=d['occupancy'].to_numpy(),
+                                             xyz=M.points,
+                                             anchor=anchor,
+                                             protein_resnames=protein)
+
+        dist_termini = distance_to_nearest_termini(chain=d['chain'].to_numpy(),
+                                                   resname=resname,
+                                                   element=d['atomtype'].to_numpy(),
+                                                   xyz=M.points,
+                                                   anchor=anchor,
+                                                   resid=d['resid'].to_numpy(),
+                                                   protein_resnames=protein)
 
         idx = np.flatnonzero(anchor)
         out = {}
@@ -548,7 +562,8 @@ class Measure(object):
                         frustration_added = True
                 except Exception as e_frust:
                     self.features.remove(m)
-                    print(f'>> Failed to add frustration/density for features calculation list; error: {str(e_frust)}')
+                    print(f'>> Failed to add frustration/density for features calculation '
+                          f'list; error: {str(e_frust)}')
             elif m == 'melodia':
                 try:
                     structure = STRUCTURE(melodia_features=['all'],
@@ -559,24 +574,29 @@ class Measure(object):
                     self.feature_settings['melodia'] = _resolved_settings(
                         STRUCTURE, {'melodia_features': ['all']})
                     melodia_added = True
-                    self.features += ['curvature', 'writhing', 'torsion', 'arc_length', 'phi', 'psi']
+                    self.features += ['curvature', 'writhing', 'torsion',
+                                      'arc_length', 'phi', 'psi']
                     self.features.remove('melodia')
                 except Exception as e_struc:
                     self.features.remove(m)
-                    print(f'>> Failed to add melodia for features calculation list; error: {str(e_struc)}')
+                    print(f'>> Failed to add melodia for features calculation '
+                          f'list; error: {str(e_struc)}')
             elif m in ['curvature', 'writhing', 'torsion', 'arc_length', 'phi', 'psi']:
                 melodia_features += [m]
             else:
                 if m.upper() in globals().keys():
                     cls_dets = globals()[m.upper()]
-                    if not (inspect.isclass(cls_dets) and callable(getattr(cls_dets, 'calculate', None))):
+                    if not (inspect.isclass(cls_dets) and
+                            callable(getattr(cls_dets, 'calculate', None))):
                         self.features.remove(m)
                         print(f'>> Feature class {m} has no callable attribute called calculate()'
                               f', so {m} cannot be measured, please ensure the feature class has a'
                               f'calculate() function. This feature has been removed from the list '
                               f'to calculate.')
                         continue
-                    if inspect.isclass(cls_dets) and hasattr(cls_dets, 'calculate') and callable(getattr(cls_dets, 'calculate')):
+                    if (inspect.isclass(cls_dets) and
+                        hasattr(cls_dets, 'calculate') and
+                        callable(getattr(cls_dets, 'calculate'))):
                         try:
                             tmp_name = m.lower()
                             kwargs = features_dict.get(m, {})
@@ -601,26 +621,33 @@ class Measure(object):
                         except TypeError as e_args:
                             accepted_args = sorted(inspect.signature(cls_dets).parameters)
                             print(f'>> {m} does not accept one of the arguments given in '
-                                  f'features_dict with error {str(e_args)}. It accepts: {accepted_args}'
-                                  f'. {m} has been removed from features to calculate.')
+                                  f'features_dict with error {str(e_args)}. It accepts: '
+                                  f'{accepted_args}. {m} has been removed from features '
+                                  f'to calculate.')
                             if self.report_errors:
-                                self._report_error_to_file('Setup measures: custom measure failed to be added due to problem in the arguments passed',
-                                                           'setup', f'Custom measure {m} failed to be added')
+                                self._report_error_to_file('Setup measures: custom measure failed to be added '
+                                                           'due to problem in the arguments passed',
+                                                           'setup',
+                                                           f'Custom measure {m} failed to be added')
                             self.features.remove(m)
                             continue
                         except Exception as e_report:
                             if self.report_errors:
                                 self._report_error_to_file('Setup measures: custom measure failed to be added',
-                                                           'setup', f'Custom measure {m} failed to be added')
+                                                           'setup',
+                                                           f'Custom measure {m} failed to be added')
                             self.features.remove(m)
-                            print(f'Failed to add measure feature {m}, please check new scripts follow the template correctly. Error: {str(e_report)}')
+                            print(f'Failed to add measure feature {m}, please check new scripts '
+                                  f'follow the template correctly. Error: {str(e_report)}')
                             continue
                 else:
                     if self.report_errors:
-                        self._report_error_to_file('Setup measures: measure unknown', 'setup', f'Measure {m} unknown')
+                        self._report_error_to_file('Setup measures: measure unknown',
+                                                   'setup', f'Measure {m} unknown')
                     self.features.remove(m)
-                    print(f'>> Measure {m} unknown and could not load in, removed this from features to calculate'
-                          f'Available features: {sorted(a for a in globals() if a.isupper())}')
+                    print(f'>> Measure {m} unknown and could not load in, removed this '
+                          f'from features to calculate. Available features: '
+                          f'{sorted(a for a in globals() if a.isupper())}')
 
         if not melodia_added and melodia_features:
             try:
@@ -636,7 +663,8 @@ class Measure(object):
                 for feat in melodia_features:
                     if feat in self.features:
                         self.features.remove(feat)
-                print(f'>> Failed to add melodia for features calculation list; error: {str(e_melodia)}')
+                print(f'>> Failed to add melodia for features calculation '
+                      f'list; error: {str(e_melodia)}')
 
 
     def _setup_aa_properties(self, res_details):
@@ -748,19 +776,32 @@ class Measure(object):
             'only_relaxed': self.only_relaxed,
             'require_relaxed': self.require_relaxed,
             'cache_policy': self.cache_policy,
-            'features': self.feature_settings,
-            'run_in_parallel': self.parallel,
-            'parallel_worker_timeout': self.parallel_timeout,
-            'num_cores_requested': self.num_cores,
-            'use_big_protein_mode': self.big_protein_mode,
+            'features': self.feature_settings
         }, default=str))
+
+
+    def execution_settings(self):
+        '''
+        Everything that defines how the measurement is run which do not change values themselves.
+
+        rtpye: dict
+        '''
+        return {'run_in_parallel': self.parallel,
+                'parallel_worker_timeout': self.parallel_timeout,
+                'num_cores_requested': self.num_cores,
+                'use_big_protein_mode': self.big_protein_mode,}
+
 
     def _write_settings(self):
         '''
         Write :meth:`measurement_settings` to MEASURE_SETTINGS_FILE in the output directory.
         '''
+        record = {}
+        record['measurements'] = self.measurement_settings()
+        record['execution'] = self.execution_settings()
         with open(os.path.join(self.outdir, MEASURE_SETTINGS_FILE), 'w') as fh:
-            json.dump(self.measurement_settings(), fh, indent=2)
+            json.dump(record, fh, indent=2)
+
 
     def _check_settings(self):
         '''
@@ -777,6 +818,7 @@ class Measure(object):
             return
         with open(path) as fh:
             previous = json.load(fh)
+        previous = previous['measurements']
         current = self.measurement_settings()
         if previous != current:
             changed = sorted(k for k in set(previous) | set(current)
@@ -784,6 +826,31 @@ class Measure(object):
             raise ValueError(f'>> The measurement being restarted was made with different '
                              f'settings ({", ".join(changed)} differ from {path}). Restart it '
                              f'with the settings recorded there, or start a new measurement.')
+
+
+    def _add_plddt_column(self):
+        '''
+        Add a PLDDT column to a measures dataframe. Looks for a default PLDDT output file
+        produced through the curation as 'AF_PLDDT_Output.csv' in the outdir folder.
+        '''
+
+        plddt_record_path = os.path.join(self.folder, 'AF_PLDDT_Output.csv')
+        if os.path.exists(plddt_record_path):
+            df_af_plddt = pd.read_csv(plddt_record_path).drop_duplicates(
+                subset=['PDB_Code', 'Chain', 'Resid'], keep='last')
+            self.df['_plddt_key'] = self.df['PDB_Code'].str.replace('_relaxed', '', regex=False)
+            df_af_plddt = df_af_plddt.rename(columns={'PDB_Code': '_plddt_key'})
+            self.df = self.df.merge(df_af_plddt, how='left',
+                                    on=['_plddt_key', 'Chain', 'Resid'])
+            self.df = self.df.drop(columns='_plddt_key')
+            n_af = int(self.df['PDB_Code'].str.contains('AF-').sum())
+            if n_af and not int(self.df['PLDDT'].notna().sum()):
+                print(f'>> {n_af} AlphaFold rows were measured but none matched a PLDDT record '
+                    f'in the PLDDT record path given {plddt_record_path}')
+        else:
+            print(f'>> No PLDDT record file available at {plddt_record_path}, '
+                f'no PLDDT column added to measurement dataframe')
+
 
     def measure_data(self):
         '''
@@ -809,23 +876,7 @@ class Measure(object):
                     # PDB only and parallel or series:
                     self.measure_PDB_only()
 
-            plddt_record_path = os.path.join(self.folder, 'AF_PLDDT_Output.csv')
-            if os.path.exists(plddt_record_path):
-                df_af_plddt = pd.read_csv(plddt_record_path).drop_duplicates(
-                    subset=['PDB_Code', 'Chain', 'Resid'], keep='last')
-                self.df['_plddt_key'] = self.df['PDB_Code'].str.replace('_relaxed', '', regex=False)
-                df_af_plddt = df_af_plddt.rename(columns={'PDB_Code': '_plddt_key'})
-                self.df = self.df.merge(df_af_plddt, how='left',
-                                        on=['_plddt_key', 'Chain', 'Resid'])
-                self.df = self.df.drop(columns='_plddt_key')
-                n_af = int(self.df['PDB_Code'].str.contains('AF-').sum())
-                if n_af and not int(self.df['PLDDT'].notna().sum()):
-                    print(f'>> {n_af} AlphaFold rows were measured but none matched a PLDDT record '
-                        f'in the PLDDT record path given {plddt_record_path}')
-            else:
-                print(f'>> No PLDDT record file available at {plddt_record_path}, '
-                    f'no PLDDT column added to measurement dataframe')
-
+            self._add_plddt_column()
             self._cleanup_calculation_files()
 
 
@@ -848,6 +899,7 @@ class Measure(object):
                     # PDB only and parallel or series
                     self.restart_measure_pdb_only()
 
+            self._add_plddt_column()
             self._cleanup_calculation_files()
 
 
@@ -866,7 +918,7 @@ class Measure(object):
         :type error: str
         '''
         with open(self.error_filename, 'a', encoding='utf-8') as e_f:
-            e_f.writelines('--------------------------------------------------------------------------\n')
+            e_f.writelines('-' * 74 + '\n')
             e_f.writelines(f'{measurement_stage} calc error\n')
             e_f.writelines(path + '\n')
             e_f.writelines(error + '\n')
@@ -876,8 +928,8 @@ class Measure(object):
         '''
         Function saves a csv file of all of the measurements calculated through measure_dataframe()
         File automatically saved in the output directory that has been set previously when setting
-        up the measures class Option to customise the name of the output file through outname
-        parameter
+        up the measures class. Option to customise the name of the output file through outname
+        parameter.
 
         :param outname: the name of the csv file that the output is written to
         :type outname: str
@@ -910,6 +962,22 @@ class Measure(object):
             handler.setLevel(logging.INFO)
             handler.setFormatter(formatter)
             self.logger.addHandler(handler)
+
+
+    def _log_frame(self, df_currentfile):
+        '''
+        Write a frame of measurements from a specific protein file to the measurement log file
+        showcasing all rows and columns.
+
+        :param df_currentfile: Dataframe containing the measurements for a specific protein file.
+        :type df_currentfile: Pandas DataFrame
+        '''
+        self._ensure_logger()
+        self.logger.info(df_currentfile.to_json(orient="records",
+                                                lines=True,
+                                                default_handler=str)
+        )
+        self.logger.info('-' * 74)
 
 
     def measure_dataframe(self):
@@ -965,9 +1033,10 @@ class Measure(object):
             base_cols = ['Uniprot_Entry', 'PDB_Code', 'Method', 'Resolution', 'Chain', 'Resid']
             df_parallel = pd.DataFrame()
 
-            gpu_feats = ['aev', 'evolution', 'legolas']
-            gpu_measurements = [a for a in self.measures if a[0] in gpu_feats]
-            cpu_measurements = [a for a in self.measures if a[0] not in gpu_feats]
+            gpu_measurements = [a for a in self.measures if a[0] in GPU_FEATURES]
+            cpu_measurements = [a for a in self.measures if a[0] not in GPU_FEATURES]
+
+            manager_worker_timeout = self.parallel_timeout * 1.2
 
             if self.parallel:
                 self.measures = cpu_measurements
@@ -983,18 +1052,19 @@ class Measure(object):
                                             [tuple(item) for item in parallel_items], chunksize=1)
                         while True:
                             try:
-                                results.append(iterator.next(timeout=self.parallel_timeout))
+                                results.append(iterator.next(timeout=manager_worker_timeout))
                             except StopIteration:
                                 break
                             except mp.TimeoutError:
                                 pool.terminate()
-                                raise RuntimeError(
+                                print(
                                     f'A parallel measuring worker produced no result for '
-                                    f'{self.parallel_timeout} s after {len(results)} of '
+                                    f'{manager_worker_timeout} s after {len(results)} of '
                                     f'{len(items)} structures, so it is treated as stalled and '
                                     f'the run was stopped. Either raise parallel_timeout if the '
                                     f'features requested are simply slow on these structures, or '
-                                    f'set parallel=False to measure in series.') from None
+                                    f'set parallel=False to measure in series.')
+                                return
 
                     df_parallel = pd.concat(results, ignore_index=True)
 
@@ -1020,6 +1090,7 @@ class Measure(object):
 
                 if not cpu_measurements and not gpu_measurements:
                     print('>> No measurements are registered, nothing to calculate')
+                    return pd.DataFrame(columns=base_cols)
 
                 self.measures = cpu_measurements + gpu_measurements
 
@@ -1028,13 +1099,23 @@ class Measure(object):
                     self.df = pd.concat(frames, ignore_index=True).reset_index(drop=True)
 
             else:
-                df_measures = pd.concat(
-                    [self._measure_file(lock, file_dets) for file_dets in items],
-                                        ignore_index=True)
-                self.df = df_measures
+                new_frames = []
+                for file_dets in items:
+                    new_frames.append(self._measure_file(lock, file_dets))
+                df_measures = pd.concat(new_frames, ignore_index=True)
+
+                if self.df.empty:
+                    self.df = df_measures
+                else:
+                    self.df = pd.concat([self.df, df_measures], ignore_index=True)
 
         try:
-            self.df.drop_duplicates(subset=None, keep='first', inplace=True, ignore_index=True)
+            key_cols = ['PDB_Code', 'Chain', 'Resid']
+            for opt_col in ['Modified', 'Anchor']:
+                if opt_col in self.df.columns:
+                    key_cols.append(opt_col)
+            self.df.drop_duplicates(subset=key_cols, keep='first',
+                                    inplace=True, ignore_index=True)
             print('\n>> Removed duplicates from measurement dataframe.')
         except Exception as e_dups:
             print(f'\n>> Failed to remove duplicates from measurement dataframe: {str(e_dups)}')
@@ -1083,6 +1164,8 @@ class Measure(object):
             time
         :type lock: multiprocessing manager lock
         '''
+        t_meas_start = time.time()
+
         uniprot_code, pdb_code, method, res, chains = file_details
 
         frames_df_list = []
@@ -1124,8 +1207,10 @@ class Measure(object):
             except Exception as e_m:
                 self.wrong_pdb_file.append(f)
                 if self.report_errors:
-                    self._report_error_to_file('Failed to produce bb for pdb file', 'measure file parallel', str(e_m))
-                terminal_out_statements.append(f'Failed to produce bb for pdb file with error: {e_m}')
+                    self._report_error_to_file('Failed to produce bb for pdb file',
+                                               'measure file parallel', str(e_m))
+                terminal_out_statements.append(f'Failed to produce bb for pdb file '
+                                               f'with error: {e_m}')
                 continue
 
             resnames_to_explore = list(self.aa_properties['non_modified_codes'])
@@ -1133,6 +1218,11 @@ class Measure(object):
                 resnames_to_explore += list(self.aa_properties['modified_codes'])
             _, idxs = M.atomselect('*', resnames_to_explore, ['CA'],
                                    get_index=True, use_resname=True)
+
+            anchor_names = self.aa_properties['atom_select_names_nonmod']
+            multi_anchors = len(anchor_names) > 1
+            if multi_anchors:
+                columns.append('Anchor')
 
             other_chain = self._other_chain_distances(M)
             dist_metadata = self._dist_to_mods(M)
@@ -1167,7 +1257,13 @@ class Measure(object):
                     data['Modified'] = (M.data['resname'].values[i]
                                         in self.aa_properties['modified_codes'])
 
-                records.append(data)
+                if multi_anchors:
+                    for anch in anchor_names:
+                        record = dict(data)
+                        record['Anchor'] = anch
+                        records.append(record)
+                else:
+                    records.append(data)
 
             df_currentfile = pd.DataFrame.from_records(records, columns=columns)
             terminal_out_statements.append(f">> {len(df_currentfile)} residues of interest found")
@@ -1199,27 +1295,14 @@ class Measure(object):
                 for statement in terminal_out_statements:
                     print(statement)
 
-                if self.activate_log:
-                    self._ensure_logger()
-                    if df_currentfile.empty is False:
-                        pd.set_option('display.max_colwidth', None,
-                                      'display.width', None,
-                                      'max_seq_items', None,
-                                      "display.max_rows", None)
-                        try:
-                            self.logger.info(df_currentfile)
-                            self.logger.info('-------------------------------------------'
-                                             '-------------------------------')
-                        except Exception as e_log:
-                            if self.report_errors:
-                                self._report_error_to_file('logging', 'measure file parallel',
-                                                           str(e_log))
-                            print(f'Error in logging: {e_log}')
-
-                        pd.reset_option('display.max_colwidth')
-                        pd.reset_option('display.width')
-                        pd.reset_option('max_seq_items')
-                        pd.reset_option('display.max_rows')
+                if self.activate_log and not df_currentfile.empty:
+                    try:
+                        self._log_frame(df_currentfile)
+                    except Exception as e_log:
+                        if self.report_errors:
+                            self._report_error_to_file('logging', 'measure file parallel',
+                                                        str(e_log))
+                        print(f'Error in logging: {e_log}')
 
             if not df_currentfile.empty:
                 frames_df_list.append(df_currentfile)
@@ -1233,7 +1316,8 @@ class Measure(object):
         return pd.concat(frames_df_list, ignore_index=True)
 
 
-    def recover_from_log(self, log_path='measure_log.txt'):
+    def recover_from_log(self, log_path='measure_log.txt',
+                         ignore_final_measurement=False):
         '''
         Take the log file produced through running measure_dataframe() and convert this to a csv
 
@@ -1247,95 +1331,82 @@ class Measure(object):
 
         :param log_path: the file name for the log file to convert
         :type log_path: str
+        :param ignore_final_measurement: Option to ignore the final measurements dataframe
+            that has been written to the log file. Default is to include everything (set to
+            False). This is useful if a run has crashed and you want to extract data from
+            only runs that have definitely run correctly (as is the behaviour within restarting
+            measurements).
+        :type ignore_final_measurement: bool
         :returns: Dataframe containing all the measurements that were in the given log file
         :rtype: pandas.DataFrame
         '''
-        if self.PDB_only:
-            return 'Function not callable.'
-
-        base_columns = ['Uniprot_Entry', 'PDB_Code', 'Method', 'Resolution', 'Chain', 'Resid', 'Source']
-        metadata_cols = [a for a in METADATA_COLUMNS if a not in base_columns]
-        log_to_df = pd.DataFrame(columns=base_columns)
+        log_to_df = pd.DataFrame()
         log_path = os.path.join(self.outdir, log_path)
-        print(f'Recovering measured data from file: {log_path}')
+        print(f'>> Recovering measured data from file: {log_path}')
         print('WARNING: could take up to a few minutes depending on '
               'the number of measurements completed.')
 
-        test_lines = 0
-        columns_all_set = False
-        potential_col_names = {str(i+1): m for i,m in enumerate(ALL_FEATURES)}
-        with open(log_path, "rb") as f:
-            num_lines = sum(1 for _ in f)
-        curr_line = 0
-
         with open(log_path) as inf:
-            for line in inf:
-                curr_line += 1
-                # check if it is a header line, check if doesn't start with number or -
-                if line[0].isalpha() or line[0] == ' ':
-                    parts = line.split()
-                    print(parts, len(parts))
-                    # check that columns have been written to the log file correctly
-                    if columns_all_set:
-                        continue
-                    elif len(parts) <= 7 and not columns_all_set:
-                        print('Columns were not set correctly in the log file.')
-                        print(f'The first 7 columns are assumed to be: {base_columns}')
-                        continue
-                    elif len(parts) >= 7 and not columns_all_set:
-                        # if all seems correct with the writing check that all the columns
-                        # can be found in the current columns, if not, add in
-                        for part in parts:
-                            if part not in base_columns:
-                                base_columns.append(part)
-                        continue
+            log_text = inf.read()
 
-                line_splitter_bool = all(a == '-' for a in line.strip())
-                if line_splitter_bool:
-                    line = ''
+        def _parse_meas_chunk(meas_chunk):
+            '''Extra parsing elements to allow for dumped dataframes logged over multilines.'''
+            meas_blocks = re.split(r'\n\s*\n', meas_chunk.strip('\n'))
+            meas_parts = []
+            for block in meas_blocks:
+                block = re.sub(r'\s*\\$', '', block, flags=re.MULTILINE)
+                meas_parts.append(pd.read_csv(io.StringIO(block), sep=r'\s+'))
+            return pd.concat(meas_parts, axis=1)
 
-                # split information into parts keeping the AEV as one unit
-                parts = re.split(r'([\w.,\/-]+)|(\[.+?\])', line)
-                if len(parts) == 0:
+        frames = []
+        log_df_parts = []
+        chunks = re.split(r'^-{10,}\s*$', log_text, flags=re.MULTILINE)
+
+        if ignore_final_measurement:
+            chunks = chunks[:-1]
+
+        working_cols = None
+        working_metadata_cols = None
+        for meas_chunk in chunks:
+            meas_chunk = meas_chunk.split('\n')
+
+            m_c_records = []
+            for line in meas_chunk:
+                try:
+                    m_c_records.append(json.loads(line))
+                except json.JSONDecodeError:
+                    # skip partial/corrupt line
                     continue
+            df_meas_chunk = pd.DataFrame(m_c_records)
 
-                parts = [elmnt.strip() for elmnt in parts if elmnt is not None]
-                parts = [elmnt for elmnt in parts if elmnt != '']
-                parts = parts[1:]
+            if working_cols is None:
+                working_cols = df_meas_chunk.columns
+                frames.append(df_meas_chunk)
+            elif set(working_cols) != set(df_meas_chunk.columns):
+                working_cols = df_meas_chunk.columns
+                log_df_parts.append(pd.concat(frames, ignore_index=True))
+                frames = []
+            else:
+                frames.append(df_meas_chunk)
 
-                if len(parts) == 0:
-                    continue
-                num_parts = len(parts)
-                if num_parts != len(base_columns):
-                    while num_parts != len(base_columns):
-                        print('Need to set a column header')
-                        print(f'Options for columns are: {potential_col_names}')
-                        print(f'Please enter the number corresponding to the header required for '
-                              f'the column which contains the following value: '
-                              f'{parts[len(base_columns)]}')
-                        new_header_val = input('Enter the number for the new column header: ')
-                        while True:
-                            if not new_header_val.isnumeric():
-                                new_header_val = input('Enter the number for the new column header: ')
-                            elif 1 <= int(new_header_val) <= len(potential_col_names):
-                                break
-                            else:
-                                new_header_val = input('Enter the number for the new column header: ')
-                        base_columns.append(potential_col_names[new_header_val])
-                    columns_all_set = True
-                data = dict(zip(base_columns, parts))
-                log_to_df = pd.concat([log_to_df, pd.DataFrame.from_records(data, index=[0])],
-                                      ignore_index=True)
-                test_lines += 1
-                last_reported = 0
-                percent_prog = round((curr_line/num_lines)*100, 2)
-                if percent_prog != last_reported:
-                    last_reported = percent_prog
-                    print(f'Progress analysing log file: {percent_prog} %\r', end='', flush=True)
+            if working_metadata_cols is None:
+                working_metadata_cols = [c for c in df_meas_chunk.columns if c in METADATA_COLUMNS]
+
+        if frames:
+            log_df_parts.append(pd.concat(frames, ignore_index=True))
+
+        log_to_df = log_df_parts[0]
+        log_to_df['Resid'] = log_to_df['Resid'].astype(int)
+
+        if len(log_df_parts) > 1:
+            for part in log_df_parts[1:]:
+                part['Resid'] = part['Resid'].astype(int)
+                log_to_df = log_to_df.merge(part, on=working_metadata_cols, how='left')
 
         self.df = log_to_df
-        print('Data recovered from log file')
-        print(f'Number of measurements read: {len(log_to_df)}')
+        print('>> Data recovered from log file')
+        print(f'>> Number of measurements read: {len(log_to_df)}')
+        log_to_df.to_csv('test.csv')
         return log_to_df
 
 
@@ -1360,17 +1431,30 @@ class Measure(object):
         if self.PDB_only:
             return 'restart_measure() function not callable when using PDB_only'
 
-        print('Restarting measurements')
+        print('>> Restarting measurements')
         # 1. Analyse the measures log file to create a list of files that were analysed
-        df_prev = self.recover_from_log(log_path=log_path)
-        print('Recovered measurement data from log file to workout which protein are left...')
+        self.recover_from_log(log_path=log_path)
+        print('>> Recovered measurement data from log file to workout which protein are left...')
 
         # remove the last protein from list incase it wasn't completed fully
         measured_proteins = list(self.df['Uniprot_Entry'])
+        print(self.df)
         if measured_proteins:
             final_protein = measured_proteins[-1]
             proteins_completed = list(set(measured_proteins))
             proteins_completed = [c for c in proteins_completed if c != final_protein]
+
+            # potentially worth removing final set of measurements from log file, however this
+            # won't propogate through as we keep final copy of a duplicate when calculating
+            # anyway.
+
+            is_last_entry = self.df['Uniprot_Entry'] == final_protein
+            self.df = self.df[~is_last_entry].reset_index(drop=True)
+
+            for col in self.df.columns:
+                as_num = pd.to_numeric(self.df[col], errors='coerce')
+                if as_num.notna().sum() == self.df[col].notna().sum():
+                    self.df[col] = as_num
 
             # 2. Update df_input to only have the files which haven't been analysed yet
             idx_to_remove = []
@@ -1384,7 +1468,7 @@ class Measure(object):
                   f'{log_path}, starting again from scratch')
 
         # 3. Restart the measure_dataframe() with the new file list
-        print(f'Continuing measurements. {len(self.df_input)} proteins to measure.')
+        print(f'>> Continuing measurements. {len(self.df_input)} proteins to measure.')
         self.measure_dataframe()
 
 
@@ -1402,15 +1486,38 @@ class Measure(object):
         :param col_name: Name of the column which the new data is from.
         :type col_name: str
         '''
+        if to_merge.empty:
+            return target
+
         to_merge = to_merge.reset_index(drop=True)
 
         if self.include_mod and 'Modified' not in to_merge.columns:
             raise KeyError(f'>> Running include modified but Modified column not '
                            f'present for feature: {col_name}')
 
-        merge_key = ['Chain', 'Resid', 'Modified'] if self.include_mod else ['Chain', 'Resid']
+        merge_key = ['Chain', 'Resid']
+        if self.include_mod:
+            merge_key.append('Modified')
+        if 'Anchor' in target.columns and 'Anchor' in to_merge.columns:
+            merge_key.append('Anchor')
 
-        if len(to_merge.drop_duplicates(subset=merge_key)) != len(to_merge):
+        wanted = []
+        for col in to_merge.columns:
+            is_feat = col == col_name or col in self.features
+            if is_feat and col not in merge_key and col not in target.columns:
+                wanted.append(col)
+        if not wanted:
+            raise KeyError(f'>> The table returned for feature {col_name} has no'
+                           f'column to add.')
+
+        to_merge = to_merge[merge_key + wanted].copy()
+        to_merge['Resid'] = to_merge['Resid'].astype(int)
+        if self.include_mod:
+            to_merge['Modified'] = to_merge['Modified'].astype(bool)
+
+        repeated = to_merge.duplicated(subset=merge_key, keep=False)
+        if repeated.any():
+            n_keys = len(to_merge[repeated].drop_duplicates(subset=merge_key))
             out_print = (f'{col_name}: {to_merge.drop_duplicates(subset=merge_key)} rows on the '
                          f'new feature dataframe match  {len(to_merge)} rows on the dataframe to '
                          f'merge into. An insertion code has been not managed properly, no guess '
@@ -1419,8 +1526,9 @@ class Measure(object):
                 self._report_error_to_file('ambiguous resid insertion key in combining measurse dataframes',
                                             col_name, out_print)
             print('>> ' + out_print)
+            to_merge = to_merge[~repeated]
 
-        target = target.merge(to_merge, on=merge_key)
+        target = target.merge(to_merge, on=merge_key, how='left', validate='many_to_one')
 
         return target
 
@@ -1513,6 +1621,7 @@ class Measure(object):
 
             if not cpu_measurements and not gpu_measurements:
                 print('>> No measurements are registered, nothing to calculate')
+                return pd.DataFrame(columns=base_cols)
 
             self.measures = cpu_measurements + gpu_measurements
 
@@ -1521,7 +1630,12 @@ class Measure(object):
                 self.df = pd.concat(frames, ignore_index=True).reset_index(drop=True)
 
         try:
-            self.df.drop_duplicates(subset=None, keep='first', inplace=True, ignore_index=True)
+            key_cols = ['PDB_Code', 'Chain', 'Resid']
+            for opt_col in ['Modified', 'Anchor']:
+                if opt_col in self.df.columns:
+                    key_cols.append(opt_col)
+            self.df.drop_duplicates(subset=key_cols, keep='first',
+                                    inplace=True, ignore_index=True)
             print('\n>> Removed duplicates from measurement dataframe.')
         except Exception as e_du:
             print(f'\n>> Failed to remove duplicates from measurement dataframe: {str(e_du)}')
@@ -1589,6 +1703,11 @@ class Measure(object):
             _, idxs = M.atomselect("*",  resnames_to_explore,
                                    ['CA'], get_index=True, use_resname=True)
 
+            anchor_names = self.aa_properties['atom_select_names_nonmod']
+            multi_anchors = len(anchor_names) > 1
+            if multi_anchors:
+                columns.append('Anchor')
+
             other_chain = self._other_chain_distances(M)
             dist_metadata = self._dist_to_mods(M)
             # copies made by the assembly operators are environment only
@@ -1614,7 +1733,13 @@ class Measure(object):
                     data['Modified'] = (M.data['resname'].values[i]
                                         in self.aa_properties['modified_codes'])
 
-                records.append(data)
+                if multi_anchors:
+                    for anch in anchor_names:
+                        record = dict(data)
+                        record['Anchor'] = anch
+                        records.append(record)
+                else:
+                    records.append(data)
 
             df_currentfile = pd.DataFrame.from_records(records, columns=columns)
             terminal_out_statements.append(f">> {len(df_currentfile)} residues of interest found")
@@ -1646,28 +1771,15 @@ class Measure(object):
                 for statement in terminal_out_statements:
                     print(statement)
 
-                if self.activate_log:
-                    self._ensure_logger()
-                    if df_currentfile.empty is False:
-
-                        pd.set_option('display.max_colwidth', None,
-                                    'display.width', None,
-                                    'max_seq_items', None,
-                                    "display.max_rows", None)
-                        try:
-                            self.logger.info(df_currentfile)
-                            self.logger.info('--------------------------------------------------------------------------')
-                        except Exception as e_log:
-                            if self.report_errors:
-                                self._report_error_to_file('logging error', 
-                                                           'measure pdb only',
-                                                           str(e_log))
-                            print(f'Error in logging measurement: {str(e_log)}')
-
-                        pd.reset_option('display.max_colwidth')
-                        pd.reset_option('display.width')
-                        pd.reset_option('max_seq_items')
-                        pd.reset_option('display.max_rows')
+                if self.activate_log and not df_currentfile.empty:
+                    try:
+                        self._log_frame(df_currentfile)
+                    except Exception as e_log:
+                        if self.report_errors:
+                            self._report_error_to_file('logging error',
+                                                        'measure pdb only',
+                                                        str(e_log))
+                        print(f'Error in logging measurement: {str(e_log)}')
 
             if not df_currentfile.empty:
                 file_df_list.append(df_currentfile)
@@ -1783,132 +1895,6 @@ class Measure(object):
               f'have already been calculated.')
         print(f'>> Continuing measurements. {files_left_to_calc} proteins to measure.')
         self.measure_PDB_only()
-
-
-    def recover_from_log_PDB_only(self, log_path):
-        '''
-        Take the log file produced through running measure_PDB_only() and convert this to a csv
-
-        .. rubric:: Method
-
-        - Read in the log file (measure_log.txt) or other given name.
-        - Work out the columns from the header.
-        - If the headers can't be worked out, ask for input to match up columns.
-        - Read in data.
-        - Sets self.df to be the data output recovered from the log file.
-
-        :param log_path: the file name for the log file to convert
-        :type log_path: str
-        :returns: Dataframe containing all the measurements that were in the given log file
-        :rtype: pandas.DataFrame
-        '''
-        if not self.PDB_only:
-            return 'Function not callable.'
-
-        base_columns = ['PDB_Code', 'Chain', 'Resid']
-        log_to_df = pd.DataFrame(columns=base_columns)
-        log_path = os.path.join(self.outdir, log_path)
-        print(f'Recovering measured data from file: {log_path}')
-        print('WARNING: could take up to a few minutes depending on the number '
-              'of measurements completed.')
-
-        test_lines = 0
-        columns_all_set = False
-        potential_col_names = {'1': 'propka', '2': 'pkaANI', '3': 'sasa',
-                               '4': 'depth', '5': 'aev', '6': 'das',
-                               '7': 'Other'}
-        with open(log_path, "rb") as f:
-            num_lines = sum(1 for _ in f)
-        curr_line = 0
-
-        with open(log_path) as inf:
-            set_header_line = ''
-            dataframe_columns = []
-            for line in inf:
-                curr_line += 1
-                # check if it is a header line, check if doesn't start with number or -
-                if line[0].isalpha() or line[0] == ' ':
-                    if line != set_header_line:
-                        parts = line.split()
-                        # check that columns have been written to the log file correctly
-                        if len(parts) <= 3 and not columns_all_set:
-                            print('Columns were not set correctly in the log file.')
-                            print(f'The first 6 columns are assumed to be: {base_columns}')
-                            continue
-                        elif len(parts) >= 3 and not columns_all_set:
-                            # if all seems correct with the writing check that all the columns can be found in the current columns, if not, add in
-                            for part in parts:
-                                if part not in base_columns:
-                                    base_columns.append(part)
-                                if part not in dataframe_columns:
-                                    dataframe_columns.append(part)
-                                    if len(log_to_df) != 0:
-                                        log_to_df[part] = None
-                            continue
-
-                line_splitter_bool = all(a == '-' for a in line.strip())
-                if line_splitter_bool:
-                    line = ''
-
-                # split information into parts keeping the AEV as one unit
-                parts = re.split(r'([\w.,\/-]+)|(\[.+?\])', line)
-                if len(parts) == 0:
-                    continue
-                parts = [elmnt.strip() for elmnt in parts if elmnt is not None]
-                parts = [elmnt for elmnt in parts if elmnt != '']
-                parts = parts[1:]
-
-                if len(parts) == 0:
-                    continue
-                num_parts = len(parts)
-
-                # Case 1: Setting the columns when the columns have been messed up and aren't the same as the data in the log file
-                if num_parts > len(base_columns):
-                    while num_parts != len(base_columns):
-                        print('Need to set a column header')
-                        if len(potential_col_names) != 0:
-                            print(f'Options for columns are: {potential_col_names}')
-                            print(f'Please enter the number corresponding to the header required '
-                                  f'for the column which contains the following value: '
-                                  f'{parts[len(base_columns)]}')
-                            new_header_val = input('Enter the number for the new column header: ')
-                            while True:
-                                if not new_header_val.isnumeric():
-                                    new_header_val = input('Enter the number for the new column header: ')
-                                elif 1 <= int(new_header_val) <= len(potential_col_names):
-                                    break
-                                else:
-                                    new_header_val = input('Enter the number for the new column header: ')
-                            if new_header_val == '7':
-                                new_header_name = input('Other selected, please enter a unique name for the column: ')
-                                base_columns.append(new_header_name)
-                            else:
-                                base_columns.append(potential_col_names[new_header_val])
-                                del potential_col_names[new_header_val]
-                        else:
-                            new_header = input(f'No more suggested columns available, please enter '
-                                               f'your column name for the column containing this '
-                                               f'value:  {parts[len(base_columns)]}')
-                            base_columns.append(new_header)
-                    columns_all_set = True
-                data = dict(zip(base_columns, parts))
-                for col in dataframe_columns:
-                    if col not in data:
-                        data[col] = None
-
-                log_to_df = pd.concat([log_to_df, pd.DataFrame.from_records(data, index=[0])],
-                                      ignore_index=True)
-                test_lines += 1
-                last_reported = 0
-                percent_prog = round((curr_line/num_lines)*100, 2)
-                if percent_prog != last_reported:
-                    last_reported = percent_prog
-                    print(f'Progress analysing log file: {percent_prog} %\r', end='', flush=True)
-
-        self.df = log_to_df
-        print('Data recovered from log file')
-        print(f'Number of measurements read: {len(log_to_df)}')
-        return log_to_df
 
 
     def _cleanup_calculation_files(self):

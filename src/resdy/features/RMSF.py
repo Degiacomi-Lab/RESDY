@@ -214,6 +214,15 @@ class RMSF():
                                  (os.path.splitext(os.path.basename(a))[0].split('-')[0] in prot_info)
                                  or (os.path.basename(a).split('.')[0] in prot_info)]
 
+            def _is_relaxed(file_path):
+                stem = os.path.splitext(os.path.basename(file_path))[0]
+                return stem.endswith('_relaxed')
+
+            same_kind = []
+            for match in prot_match_exists:
+                if _is_relaxed(match) == _is_relaxed(path):
+                    same_kind.append(match)
+            prot_match_exists = same_kind
 
             # file only read if not known (not previously handed over)
             cached = _CA_SIGNATURES.get(path)
@@ -250,8 +259,10 @@ class RMSF():
             list_modified = list(a in self.aa_properties['modified_codes'] for a in
                                  list(M.get_subset(idx_n_res_interest).data['resname']))
 
-            df_rmsf = (M.data.loc[idx_n_res_interest, ['chain', 'resid']]
-                       .rename(columns={'chain': 'Chain', 'resid': 'Resid'})
+            df_rmsf = (M.data.loc[idx_n_res_interest, ['chain', 'resid', 'name']]
+                       .rename(columns={'chain': 'Chain',
+                                        'name': 'Anchor',
+                                        'resid': 'Resid'})
                        .reset_index(drop=True))
 
             if self.include_modified:
@@ -262,7 +273,7 @@ class RMSF():
                 report_error_to_file('RMSF 1', path, str(e), self.error_filename)
             print(f'RMSF Calculation 1: Failed to find other protein structures and get '
                   f'reference for uniprot: {path}, error: {e}')
-            return pd.DataFrame(columns=['Chain', 'Resid', 'rmsf'])
+            return pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'rmsf'])
 
         try:
             # the ensemble: the files considered whose CA table is that of the file given
@@ -335,11 +346,12 @@ class RMSF():
             if self.record_errors:
                 report_error_to_file('RMSF 2', path, str(e), self.error_filename)
             print(f'RMSF Calculation 2: Failed to calculate RMSF for uniprot: {path}, error: {e}')
-            return pd.DataFrame(columns=['Chain', 'Resid', 'rmsf'])
+            return pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'rmsf'])
 
         df_rmsf = df_rmsf.reset_index(drop=True).rename(columns={'resid': 'Resid',
                                                                  'chain': 'Chain'})
         _ENSEMBLE_RESULTS[ensemble_key] = (df_rmsf, single_structure)
+
         return df_rmsf.copy()
 
 

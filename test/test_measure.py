@@ -323,7 +323,6 @@ class Test_Measure(unittest.TestCase):
         print(M_ss.df)
         print('len secondarystructure', len(M_ss.df))
 
-    '''
     def test_restart_measure_data(self):
         print('-> Test restarting measures')
         M = RD.Measure(df_input=self.df_prot,
@@ -332,7 +331,7 @@ class Test_Measure(unittest.TestCase):
                         parallel=True,
                         include_modified=False)
         M.restart_measure_data()
-    
+
     def test_recovery(self):
         print('-> Test recovering data')
         M = RD.Measure(df_input=self.df_prot,
@@ -340,8 +339,11 @@ class Test_Measure(unittest.TestCase):
                         features_dict={'das': {}},
                         parallel=True,
                         include_modified=False)
-        M.recover_from_log('measure_log.txt')
-    '''
+        df_recover = M.recover_from_log('measure_log.txt')
+        self.assertTrue(len(set(list(df_recover['Uniprot_Entry']))), 5)
+
+        df_recover = M.recover_from_log('measure_log.txt', ignore_final_measurement=True)
+        self.assertTrue(len(set(list(df_recover['Uniprot_Entry']))), 4)
 
     def test_min_dist_other_chain(self):
         # metadata column: NaN for one chain, a distance otherwise, no row without an anchor
@@ -507,7 +509,8 @@ class Test_Flexibility_Built_Atoms(unittest.TestCase):
         names = ['N', 'CA', 'C', 'O', 'CB', 'CG', 'CD', 'CE', 'NZ']
         lines, serial = [], 1
         # LYS 1 measured; LYS 2 with a built side chain; LYS 3 built entirely; GLY 4-6 measured
-        for resid, resname in [(1, 'LYS'), (2, 'LYS'), (3, 'LYS'), (4, 'GLY'), (5, 'GLY'), (6, 'GLY')]:
+        for resid, resname in [(1, 'LYS'), (2, 'LYS'), (3, 'LYS'),
+                               (4, 'GLY'), (5, 'GLY'), (6, 'GLY')]:
             for k, name in enumerate(names if resname == 'LYS' else names[:4]):
                 built = resid == 3 or (resid == 2 and k >= 4)
                 occ, b = (0.0, 0.0) if built else (1.0, 10.0 * resid + k)
@@ -545,12 +548,25 @@ class Test_Feature_Settings(unittest.TestCase):
     """
     SOURCE = os.path.join('demo', 'conformations', '1A6M-alt1A.pdb')
     SOURCE_CURATE = os.path.join('demo', 'curated', '1A6M-alt1A.pdb')
+    KEY = ['Uniprot_Entry', 'Chain', 'Resid', 'Anchor']
 
     def setUp(self):
         self.outdir = tempfile.mkdtemp(prefix='resdy_test_')
 
     def tearDown(self):
         shutil.rmtree(self.outdir, ignore_errors=True)
+
+    def test_multi_anchors(self):
+        # test that multiple rows are created when multiple anchor atoms are requested
+        shutil.copyfile(os.path.join('demo', 'proteins.csv'),
+                        os.path.join(self.outdir, 'proteins.csv'))
+        df = pd.read_csv(os.path.join(self.outdir, 'proteins.csv'))
+        df = df[df['PDB_Code'] == '1A6M']
+        M = RD.Measure(df_input=df, outdir=self.outdir,
+                       features_dict={'sasa': {}, 'das': {}})
+        M.measure_data()
+        self.assertTrue(len(M.df) == len(M.df.drop_duplicates(subset=self.KEY)) * 2)
+
 
     def test_settings_are_recorded_and_checked_on_restart(self):
         import json
@@ -567,7 +583,8 @@ class Test_Feature_Settings(unittest.TestCase):
 
         M._write_settings()
         with open(os.path.join(self.outdir, MEASURE_SETTINGS_FILE)) as fh:
-            self.assertEqual(json.load(fh), settings)
+            meas_json = json.load(fh)
+            self.assertEqual(meas_json['measurements'], settings)
         M._check_settings()
         changed = RD.Measure(df_input=df, outdir=self.outdir,
                              features_dict={'sasa': {'probe': 1.4}, 'das': {}})

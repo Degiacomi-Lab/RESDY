@@ -102,44 +102,53 @@ class FRUSTRATION():
                                                    self.aa_properties['non_modified_codes'],
                                                    'CA', use_resname=True, get_index=True)[1]
 
-            list_modified = list(a in self.aa_properties['modified_codes'] for a in list(M_ca.data['resname']))
-            df_frustration = M_ca.data[['resid', 'chain', 'resname']]
+            list_modified = list(a in self.aa_properties['modified_codes'] for
+                                 a in list(M_ca.data['resname']))
+            df_frustration = M_ca.data[['resid', 'chain', 'name', 'resname']]
             df_frustration = df_frustration.assign(**{'Modified': list_modified})
 
             out_print_trap = io.StringIO()
             with redirect_stdout(out_print_trap):
                 frust_struc = self.frustratometer.Structure(path)
-                model_single_resids = self.frustratometer.AWSEM(frust_struc, min_sequence_separation_contact=2)
+                model_single_resids = self.frustratometer.AWSEM(frust_struc,
+                                                                min_sequence_separation_contact=2)
             del out_print_trap
         except Exception as e:
-            print(f'Frustratometer calculation 1 - failed to create frustratometer structure or AWSEM model with error: {e}')
+            print(f'Frustratometer calculation 1 - failed to create frustratometer structure '
+                  f'or AWSEM model with error: {e}')
             df_frustration['frustration'] = None
             df_frustration['density'] = None
             report_error_to_file('Frustratometer 1', path, str(e), self.error_filename)
-            return df_frustration.rename(columns={'chain': 'Chain', 'resid': 'Resid'})
+            return df_frustration.rename(columns={'chain': 'Chain',
+                                                  'name': 'Anchor',
+                                                  'resid': 'Resid'})
 
         # Frustratometer 2 - use model to calculate outputs and sort output dataframe
         try:
             single_residue_awsem_frustration = model_single_resids.frustration(kind='singleresidue')
             resid_densities = model_single_resids.rho_r
             df_frustration = df_frustration.assign(**{'frustration': single_residue_awsem_frustration,
-                                                        'density': resid_densities})
+                                                      'density': resid_densities})
             df_frustration_res_interest = df_frustration.iloc[idx_res_interest].drop(columns=['resname'])
-            if not self.include_modified: df_frustration_res_interest = df_frustration_res_interest.drop(columns=['Modified'])
+            if not self.include_modified:
+                df_frustration_res_interest = df_frustration_res_interest.drop(columns=['Modified'])
 
             try:
                 cleaned_code_to_remove = os.path.splitext(os.path.basename(path))[0] + '_cleaned.pdb'
                 if os.path.exists(cleaned_code_to_remove):
                     os.remove(cleaned_code_to_remove)
             except Exception as ef:
-                print(f'Failed to remove cleaned pdb for frustratometer calculation with error {ef}')
+                print(f'Failed to remove cleaned pdb for frustratometer '
+                      f'calculation with error {ef}')
         except Exception as e:
             report_error_to_file('Frustratometer 2', path, str(e), self.error_filename)
             print(f'Frustratometer calculation 2 - failed to extract frustratometer outputs '
                   f'or to append data to return dataframe: {e}')
-            return pd.DataFrame(columns=['Chain', 'Resid', 'frustration', 'density'])
+            return pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'frustration', 'density'])
 
-        return df_frustration_res_interest.rename(columns={'chain': 'Chain', 'resid': 'Resid'}).reset_index(drop=True)
+        return df_frustration_res_interest.rename(columns={'chain': 'Chain',
+                                                           'name': 'Anchor',
+                                                           'resid': 'Resid'}).reset_index(drop=True)
 
 
 if __name__ == '__main__':

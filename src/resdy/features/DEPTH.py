@@ -1,4 +1,6 @@
 import os
+import copy
+from collections import defaultdict
 import pandas as pd
 import biobox as bb
 import numpy as np
@@ -41,10 +43,11 @@ class DEPTH():
         '''
 
         try:
-            from Bio.PDB import PDBParser
+            from Bio.PDB import PDBParser, NeighborSearch
             from Bio.PDB.ResidueDepth import min_dist, get_surface, residue_depth
 
             self.PDBParser = PDBParser
+            self.NeighborSearch = NeighborSearch
             self.min_dist = min_dist
             self.get_surface = get_surface
             self.residue_depth = residue_depth
@@ -62,6 +65,56 @@ class DEPTH():
             self.record_errors = True
         else: 
             self.record_errors = False
+
+
+    def chains_in_contact(self, struc, cutoff=6.8):
+        '''
+        Return lists of chains which are in contact, as series of lists which are the chains
+        that form one singular body.
+
+        :param struc:
+        :type struc:
+        :param cutoff: max distance in angstroms between any 2 atoms of 2 chains to consider
+            the two chains part of the same body.
+        :type cutoff: float
+        '''
+
+        atoms = [a for a in struc.get_atoms()]
+        ns = self.NeighborSearch(atoms)
+
+        group_reps = {chain.id: chain.id for chain in struc}
+
+        def find_group_representative(chain_id):
+            '''
+            Follow links between chains until it reaches itself, includes
+            path compression from quicker finding.
+            '''
+            while group_reps[chain_id] != chain_id:
+                group_reps[chain_id] = group_reps[group_reps[chain_id]]
+                chain_id = group_reps[chain_id]
+            return chain_id
+
+        def merge_groups(chain_id_a, chain_id_b):
+            '''
+            Check if reps differ, if so attach one under the other.
+            '''
+            rep_a = find_group_representative(chain_id_a)
+            rep_b = find_group_representative(chain_id_b)
+            if rep_a != rep_b:
+                group_reps[rep_b] = rep_a
+
+        for atom_one, atom_two in ns.search_all(cutoff, level='A'):
+            chain_one = atom_one.get_parent().get_parent().id
+            chain_two = atom_two.get_parent().get_parent().id
+            # if statement below ignores the contacts within a chain
+            if chain_one != chain_two:
+                merge_groups(chain_one, chain_two)
+
+        bodies = defaultdict(list)
+        for chain_id in group_reps:
+            bodies[find_group_representative(chain_id)].append(chain_id)
+
+        return list(bodies.values())
 
 
     def calculate(self, path, M=None):
@@ -95,69 +148,101 @@ class DEPTH():
                 M.import_pdb(path, include_hetatm=True)
 
             if self.include_modified:
-                idx_nz = M.atomselect('*',
-                                      (self.aa_properties['non_modified_codes'] + self.aa_properties['modified_codes']),
+                idx_anchor = M.atomselect('*',
+                                      (self.aa_properties['non_modified_codes'] +
+                                       self.aa_properties['modified_codes']),
                                       self.aa_properties['atom_select_names_modified'],
                                       use_resname=True, get_index=True)[1]
-                # due to wider selection criteria, possible to get more than 1 hit per residue of interest, remove duplicates
-                key_res_chain = zip(list(M.data['resid'].values[idx_nz]), list(M.data['chain'].values[idx_nz]))
+                # due to wider selection criteria, possible to get more than 1 hit per
+                # residue of interest, remove duplicates
+                key_res_chain = zip(list(M.data['resid'].values[idx_anchor]),
+                                    list(M.data['chain'].values[idx_anchor]))
                 pairs_seen, keep_pos = set(), []
-                for pair, pos in zip(key_res_chain, range(len(idx_nz))):
+                for pair, pos in zip(key_res_chain, range(len(idx_anchor))):
                     if pair not in pairs_seen:
                         pairs_seen.add(pair)
                         keep_pos.append(pos)
-                idx_nz = idx_nz[keep_pos]
+                idx_anchor = idx_anchor[keep_pos]
 
             else:
-                idx_nz = M.atomselect('*',
+                idx_anchor = M.atomselect('*',
                                       self.aa_properties['non_modified_codes'],
                                       self.aa_properties['atom_select_names_nonmod'],
                                       use_resname=True, get_index=True)[1]
 
-            lys_res_nums = list(M.data['resid'][idx_nz])
-            list_chains = list(M.data['chain'][idx_nz])
-            list_modified = list(a in self.aa_properties['modified_codes'] for a in list(M.data['resname'][idx_nz]))
+            res_intrst_nums = list(M.data['resid'][idx_anchor])
+            list_chains = list(M.data['chain'][idx_anchor])
+            list_anchors = list(M.data['name'].values[idx_anchor])
+            list_modified = list(a in self.aa_properties['modified_codes'] for
+                                 a in list(M.data['resname'][idx_anchor]))
+
         except Exception as e:
-            if self.record_errors: report_error_to_file('Depth 1', path, str(e), self.error_filename)
-            raise Exception(f">> DEPTH error: could not find NZ atoms within atomic structure - {e}")
+            if self.record_errors:
+                report_error_to_file('Depth 1', path, str(e), self.error_filename)
+            raise Exception(f'>> DEPTH error: could not find NZ atoms '
+                            f'within atomic structure - {e}')
 
         try:
             parser = self.PDBParser()
             structure = parser.get_structure('structure', path)
-            surface = self.get_surface(structure[0])
+
+            bodies = self.chains_in_contact(structure[0], cutoff=6.8)
+            surface_of_chain = {}
+            for body in bodies:
+                tmp_model = copy.deepcopy(structure[0])
+                for chain in list(tmp_model):
+                    if chain.id not in body:
+                        tmp_model.detach_child(chain.id)
+                tmp_surface = self.get_surface(tmp_model)
+                for chain in body:
+                    surface_of_chain[chain] = tmp_surface
+
         except Exception as e:
-            if self.record_errors: report_error_to_file('Depth 2', path, str(e), self.error_filename)
-            raise Exception(f">> DEPTH error: could not get biopython structure - {e}")
+            if self.record_errors:
+                report_error_to_file('Depth 2', path, str(e), self.error_filename)
+            raise Exception(f'>> DEPTH error: could not get biopython structure - {e}')
 
         depth_results = []
-        for i, idx in enumerate(idx_nz):
+        for i, idx in enumerate(idx_anchor):
             mychain = ''
             myres = ''
             try:
                 mychain = structure[0][list_chains[i]]
-                myres = mychain[int(lys_res_nums[i])]
+                myres = mychain[int(res_intrst_nums[i])]
+                surface = surface_of_chain[list_chains[i]]
                 match self.calculation_type:
                     case 'ResidDepth':
-                        rd = self.residue_depth(myres, surface)  # average atom depth for all heavy atoms in residue of interest
+                        # average atom depth for all heavy atoms in residue of interest
+                        rd = self.residue_depth(myres, surface)
                     case 'AtomDepth' | _:
-                        rd = self.min_dist(M.coordinates[0][idx], surface)  # NZ atom depth
+                        # NZ atom depth
+                        rd = self.min_dist(M.coordinates[0][idx], surface)
                 depth_results.append(rd)
+
             except Exception as e:
                 depth_results.append(np.nan)
-                if self.record_errors: report_error_to_file('Depth 3', path, str(e), self.error_filename)
+                if self.record_errors:
+                    report_error_to_file('Depth 3', path, str(e), self.error_filename)
                 print(f'>> Failed to obtain depth for resid at position: Chain: {mychain}, '
                       f'Resid Num: {myres}; Setting to NaN; error: {str(e)}')
 
 
-        df_depth = pd.DataFrame(columns=["Chain", "Resid", "depth"])
+        df_depth = pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'depth'])
+
         try:
             df_depth['Chain'] = list_chains
-            df_depth['Resid'] = lys_res_nums
+            df_depth['Resid'] = res_intrst_nums
+            df_depth['Anchor'] = list_anchors
             df_depth['depth'] = depth_results
-            if self.include_modified: df_depth['Modified'] = list_modified
+            if self.include_modified:
+                df_depth['Modified'] = list_modified
+
         except Exception as e:
-            if self.record_errors: report_error_to_file('Depth 4', path, str(e), self.error_filename)
-            print(f'Depth Calculation: 4 - Failed to create datafame to append to the overall dataframe: {e}')
+            if self.record_errors:
+                report_error_to_file('Depth 4', path, str(e), self.error_filename)
+            print(f'Depth Calculation: 4 - Failed to create datafame to '
+                  f'append to the overall dataframe: {e}')
+
         return df_depth
 
 if __name__ == '__main__':

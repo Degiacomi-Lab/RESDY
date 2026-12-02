@@ -11,7 +11,6 @@ from functools import partial
 from contextlib import redirect_stdout
 import multiprocessing as mp
 from multiprocessing import cpu_count
-from multiprocessing.pool import Pool
 from collections import OrderedDict
 import requests
 import pandas as pd
@@ -235,11 +234,11 @@ class PDB(object):
         :type parallel_timeout: int
         :param nmr_conformer_selection: Option for the method for how to select the n models
             of the nmr conformers which are available from the structure. Available options are
-            'first' (take the first n from each protein up to max_nmr_conformers), 'all' (take
-            all possible structures ignoring anything set by max_nmr_conformers ,this the default),
-            'representative' (takes the representative if denoted in the pdb file REMARKS,
-            otherwise defaults to conformer 1) or list of ints (pass directly a list of integers
-            for which all possible integers up to the max_nmr_conformers will be taken).
+            'all' (take all possible structures up to max_nmr_conformers if this is set, this
+            the default), 'representative' (takes the representative if denoted in the pdb
+            file REMARKS, otherwise defaults to conformer 1) or list of ints (pass directly a
+            list of integers for which all possible integers up to the max_nmr_conformers will
+            be taken).
         :type nmr_conformer_selection: str, list
         :param rotamer_selection: Option to allow the user to select which of the rotamers
             (alternate locations) to keep during the curation process. Options are: 'all' (one
@@ -254,8 +253,8 @@ class PDB(object):
             protein structure, this is done to ensure minimisation is able to occur on structures
             that are not the full protein. Options are 'charged' which will add any missing
             C-terminal OXT atoms such that all chains start with carboxylate and end with an amine.
-            'capped' (default) uses PDBFixer to cap with ACE and NME for every chain that is not a
-            full sequence within the protein.
+            'capped' (default) uses PDBFixer if this is available to patch the ends of the chains,
+            no extra capping residues are added at either ends.
         '''
 
         self.outdir = outdir
@@ -283,6 +282,8 @@ class PDB(object):
                                     else [resnames_of_interest])
         self.resnames_of_interest = list(resnames_of_interest)
 
+        if keep_modifications is None:
+            keep_modifications = ()
         if isinstance(keep_modifications, str):
             keep_modifications = ('all' if keep_modifications.strip().lower() == 'all'
                                   else (keep_modifications,))
@@ -362,12 +363,12 @@ class PDB(object):
                       f'({max_nmr_conformers}), taking all conformers as default.')
             self.max_nmr_conformers = None
 
-        if isinstance(nmr_conformer_selection, list):
+        if isinstance(nmr_conformer_selection, (list, tuple)):
             self.nmr_conformer_selection = [int(a) for a in nmr_conformer_selection if
                                             self.max_nmr_conformers is None or
                                             int(a) <= self.max_nmr_conformers]
         elif isinstance(nmr_conformer_selection, str):
-            if nmr_conformer_selection not in ['all', 'first', 'representative']:
+            if nmr_conformer_selection not in ['all', 'representative']:
                 print('>> Input given to nmr_conformer_selection is not an available option. '
                       'Available options are all, first, representative or pass a list of '
                       'integers. Setting to the default of \'all\'')
@@ -707,8 +708,10 @@ class PDB(object):
                             method_obtained = r.get('Method', '')
                             resolution = r.get('Resolution', '')
                             chains = r.get('Chains', '')
+                            org_name = r.get('Organism_Name', '')
+                            org_taxid = r.get('Organism_TaxID', '')
                             items.append([r['Uniprot_Entry'], r['PDB_Code'], method_obtained,
-                                        resolution, chains])
+                                        resolution, chains, org_name, org_taxid])
                         else:
                             items.append([r['PDB_Code']])
                     except Exception as e:
@@ -790,11 +793,11 @@ class PDB(object):
         print_statements = []
         start_time = time.time()
         if not self.PDB_only:
-            uniprot_code, pdb_code, method_obtained, resolution, chains = row_details
+            uniprot_code, pdb_code, method_obtained, resolution, chains, org_name, org_taxid = row_details
         else:
             pdb_code, = row_details
             uniprot_code = 'Running PDB only'
-            method_obtained, resolution, chains = '', '', ''
+            method_obtained, resolution, chains, org_name, org_taxid = '', '', '', '', ''
 
         print_statements.append(f'>> Start file curation for uniprot: '
                                 f'{uniprot_code}, pdb code: {pdb_code}')
@@ -836,7 +839,8 @@ class PDB(object):
                     print_statements.append(f">> curated {pdb_code} PDB found, continuing...")
                     if not self.PDB_only:
                         data = {'Uniprot_Entry': uniprot_code, 'PDB_Code': pdb_code,
-                                'Method': 'Predicted', 'Resolution': np.nan, 'Chains': "A"}
+                                'Method': 'Predicted', 'Resolution': np.nan, 'Chains': 'A',
+                                'Organism_Name': org_name, 'Organism_TaxID': org_taxid}
                     else:
                         data = {'PDB_Code': pdb_code}
 
@@ -882,7 +886,8 @@ class PDB(object):
             if pdb_data_present:
                 if not self.PDB_only:
                     data = {'Uniprot_Entry': uniprot_code, 'PDB_Code': pdb_code,
-                            'Method': 'Predicted', 'Resolution': np.nan, 'Chains': 'A'}
+                            'Method': 'Predicted', 'Resolution': np.nan, 'Chains': 'A',
+                            'Organism_Name': org_name, 'Organism_TaxID': org_taxid}
                 else:
                     data = {'PDB_Code': pdb_code}
 
@@ -944,7 +949,8 @@ class PDB(object):
                             print_statements.append(out_print_trap_check.getvalue())
                         data = {'Uniprot_Entry': uniprot_code, 'PDB_Code': pdb_code,
                                 'Method': method_obtained, 'Resolution': resolution,
-                                'Chains': '/'.join(chains), 'Largest_Gap': np.nan}
+                                'Chains': '/'.join(chains), 'Largest_Gap': np.nan,
+                                'Organism_Name': org_name, 'Organism_TaxID': org_taxid}
                     else:
                         data = {'PDB_Code': pdb_code}
 
@@ -975,7 +981,8 @@ class PDB(object):
                                                                            chains)
                         data = {'Uniprot_Entry': uniprot_code, 'PDB_Code': pdb_code,
                                 'Method': method_obtained, 'Resolution': resolution,
-                                'Chains': '/'.join(chains), 'Largest_Gap': largest_gap}
+                                'Chains': '/'.join(chains), 'Largest_Gap': largest_gap,
+                                'Organism_Name': org_name, 'Organism_TaxID': org_taxid}
                         data = data | align_dets
                     else:
                         largest_gap, align_dets = self.clean_and_split_pdb(pdb_code)
@@ -1134,6 +1141,7 @@ class PDB(object):
             patching of missing residues and missing side chains.
         :type block_bulk_modeller_output: bool
         '''
+        last_error = ''
         try:
             self.download_pdb(pdb)
             biomatrix, determined = {}, {}
@@ -1165,7 +1173,7 @@ class PDB(object):
                 if self.minimise_termini == 'capped' and PDBFIXER_AVAILABLE:
                     self.add_missing_capping_atoms(pdb_path=f)
 
-                P = Patcher()
+                P = Patcher(block_bulk_modeller_output=block_bulk_modeller_output)
                 fname, largest_gap, geometry = P.curate(
                     f, fasta_loc, outdir=self.curated_dir,
                     gap=self.gap, include_hetatm=self.include_hetatm)
@@ -1209,6 +1217,7 @@ class PDB(object):
                 tmp_name = f'tmp_{os.path.splitext(os.path.basename(f))[0]}'
                 shutil.rmtree(os.path.join(self.curated_dir, tmp_name), ignore_errors=True)
                 print(f">> Patching failed for conformer {cnt}. Error: {str(e)}")
+                last_error = str(e)
                 continue
 
             try:
@@ -1219,23 +1228,9 @@ class PDB(object):
                 print(f'Failed to apply minimisation to file {f}')
 
         if not test_patch:
-            raise Exception("Patching failed for all conformers")
+            raise Exception(f'Patching failed for all conformers: {last_error}')
 
         return largest_gap, align_details
-
-
-    def _rename_charged_termini(self, fname):
-        '''
-        Little script to change the capping atoms added with modeller to stop these being charged
-        which may not be the natural state for this protein unless it is at the true end of the
-        chain. To utilise minimisation on partial structures, capping atoms are needed and non-
-        charged capping atoms are more realistic for this purpose.
-        
-        :param fname: Name of the pdb file of interest to check the capping atoms and change to
-            non-charged if these aren't at the true terminus of the protein chain.
-        :type fname: str
-        '''
-        i = 1
 
 
     def _build_assembly(self, path, biomatrix, determined):
@@ -1422,6 +1417,8 @@ class PDB(object):
 
         res_insertion_codes = []
         modres_sites = {}
+        modres_names = set()
+        mod_remove_printed = []
 
         for line in read_file:
 
@@ -1439,8 +1436,9 @@ class PDB(object):
             if line[:6] == 'MODRES':
                 chain = line[16]
                 res_num = line[18:22].strip()
-                mod_code = line[12:15]
+                mod_code = line[12:15].strip().upper()
                 norm_code = line[24:27]
+                modres_names.add(mod_code)
                 if self.keep_modifications == ():
                     modres_sites[chain + res_num] = norm_code
                 elif not self._keeps_modification(mod_code):
@@ -1453,25 +1451,33 @@ class PDB(object):
             if not self._keeps_modification('MSE'):
                 # replace selenomethionine with methionine
                 if line[:6] in ('ATOM  ', 'HETATM') and line[17:20] == 'MSE':
-                    print(f'>> MSE found in structure at chain: {line[21]}; '
-                          f'resid {line[22:26].strip()}, removing...')
+                    if (line[21], line[22:26].strip()) not in mod_remove_printed:
+                        print(f'>> MSE found in structure at chain: {line[21]}; '
+                            f'resid {line[22:26].strip()}, removing...')
+                    else:
+                        mod_remove_printed.append((line[21], line[22:26].strip()))
                     line = 'ATOM  ' + selenium_to_sulfur(line, 'MET', 'SD')[6:]
                     test_mse = True
 
             if not self._keeps_modification('SEC'):
                 # replace selenocysteine with cysteine
                 if line[:6] in ('ATOM  ', 'HETATM') and line[17:20] == 'SEC':
-                    print(f'>> SEC found in structure at chain: {line[21]}; '
-                          f'resid {line[22:26].strip()}, removing...')
+                    if (line[21], line[22:26].strip()) not in mod_remove_printed:
+                        print(f'>> SEC found in structure at chain: {line[21]}; '
+                            f'resid {line[22:26].strip()}, removing...')
+                    else:
+                        mod_remove_printed.append((line[21], line[22:26].strip()))
                     line = selenium_to_sulfur(line, 'CYS', 'SG')
                     test_sec = True
 
             if not self._keeps_modification('KCX'):
                 #transform carboxylated lysine into a normal lysine
                 if line[17:20] == 'KCX':
-
-                    print(f'>> KCX found in structure at chain: {line[21]}; '
-                          f'resid {line[22:26].strip()}, removing...')
+                    if (line[21], line[22:26].strip()) not in mod_remove_printed:
+                        print(f'>> KCX found in structure at chain: {line[21]}; '
+                            f'resid {line[22:26].strip()}, removing...')
+                    else:
+                        mod_remove_printed.append((line[21], line[22:26].strip()))
 
                     if line[12:16].strip() in ['CX', 'OQ1', 'OQ2']:
                         continue
@@ -1500,9 +1506,10 @@ class PDB(object):
                 het_key = line[21] + line[22:26].strip()
 
                 if het_key not in modres_sites and het_key not in list_prev_mod_resids:
+                    res_name = line[17:20].strip().upper()
                     if self._keep_hetatm(line, element_col):
                         write_file.write(line)
-                    elif self._keeps_modification(line[17:20].strip().upper()):
+                    elif res_name in modres_names and self._keeps_modification(res_name):
                         line = line.replace('HETATM', 'ATOM  ')
                         write_file.write(line)
                     continue
@@ -1528,8 +1535,11 @@ class PDB(object):
                 old_mod_aa_code = line[17:20]
 
                 if not self._keeps_modification(old_mod_aa_code):
-                    print(f'>> {old_mod_aa_code} found in structure at chain: {line[21]}; '
-                          f'resid {line[22:26].strip()}, removing...')
+                    if (line[21], line[22:26].strip()) not in mod_remove_printed:
+                        print(f'>> {old_mod_aa_code} found in structure at chain: {line[21]}; '
+                            f'resid {line[22:26].strip()}, removing...')
+                    else:
+                        mod_remove_printed.append((line[21], line[22:26].strip()))
                     parent_aa_code = modres_sites[(line[21] + line[22:26].strip())].strip().upper()
                     if parent_aa_code in STANDARD_RESIDUES:
                         line = line.replace('HETATM', 'ATOM  ').replace(old_mod_aa_code,
@@ -1537,86 +1547,8 @@ class PDB(object):
                         list_prev_mod_resids[line[21] + str(aa_num)] = parent_aa_code
                         print(f'replaced modification {old_mod_aa_code} with {parent_aa_code}')
 
-                        # add mod into the fasta file for modeller to work with - as modeller
-                        # reads this in to patch with
-                        fasta_name = os.path.join(self.raw_dir, f'{pdb.split("-")[0]}.fasta')
-                        if os.path.getsize(fasta_name) == 0:
-                            self.download_fasta(pdb=pdb)
-                        try:
-                            f = open(fasta_name, 'r')
-                            fasta_headers = []
-                            fasta_chain_letters = []
-                            fasta_seqs = []
-                            for fasta_line in f:
-                                if ">" in fasta_line:
-                                    fasta_headers.append(fasta_line)
-                                    chain_raw_info = fasta_line.split("|")[1][6:].split(",")
-                                    if len(chain_raw_info[0]) == 1:
-                                        chain_info = chain_raw_info
-                                    else:
-                                        chain_info = [a.strip()[0] for a in chain_raw_info]
-                                    fasta_chain_letters.append(chain_info)
-                                    if "fasta_seq" in locals():
-                                        fasta_seqs.append(fasta_seq)
-
-                                    fasta_seq = []
-
-                                else:
-                                    fasta_seq.append(fasta_line)
-
-                            fasta_seqs.append(fasta_seq)
-                            f.close()
-
-                            new_fasta = open(fasta_name, 'w')
-                            for header, chain, seq in zip(fasta_headers,
-                                                        fasta_chain_letters,
-                                                        fasta_seqs):
-                                new_fasta.write(header)
-                                seq = seq[0].strip()
-
-                                if chain[0] == line[21]:
-                                    F = bb.Molecule()
-                                    F.import_pdb(filename=read_file_path, include_hetatm=True)
-                                    F = F.get_subset(F.atomselect('*', '*', 'CA',
-                                                                use_resname=True,
-                                                                get_index=True)[1])
-                                    subset_data = F.data.iloc[F.atomselect('*', '*', 'CA',
-                                                                        use_resname=True,
-                                                                        get_index=True)[1]]
-                                    pdb_seqs = {}
-                                    for chain in list(OrderedDict.fromkeys(subset_data['chain'])):
-                                        tmp_data = subset_data[subset_data['chain'] == chain]
-                                        pdb_seqs[chain] = ''.join([STANDARD_RESIDS[a] if a in
-                                                                   list(STANDARD_RESIDS.keys())
-                                                                else 'X' for a in
-                                                                list(tmp_data['resname'])])
-                                    chain_res_list = sorted(list(subset_data.loc[subset_data['chain'] == line[21],
-                                                                                 'resid']))
-                                    aligner = PairwiseAligner()
-                                    aligner.substitution_matrix = substitution_matrices.load("BLOSUM62")
-                                    aligner.open_gap_score = -11
-                                    aligner.extend_gap_score = -11
-                                    aligner.end_gap_score = 0.0
-                                    alignment = aligner.align(seq, pdb_seqs[line[21]])[0]
-
-                                    for (seq_start, seq_end), (pdb_start, pdb_end) in zip(alignment.aligned[0],
-                                                                                          alignment.aligned[1]):
-                                        fasta_mapper = dict(zip(range(pdb_start, pdb_end),
-                                                                range(seq_start, seq_end)))
-
-                                    seq = (seq[:(fasta_mapper[aa_num] - 1)] +
-                                           STANDARD_RESIDS[parent_aa_code] +
-                                           seq[fasta_mapper[aa_num]:])
-
-                                seq = seq + '\n'
-                                new_fasta.write(seq)
-                            new_fasta.close()
-
-                        except Exception as e:
-                            print(f'FASTA file parsing failed. Error: {str(e)}')
-                            if 'f' in locals():
-                                f.close()
-                            fasta_chains = {}
+                        self._revert_mod_in_fasta(pdb, line, read_file_path,
+                                                  aa_num, parent_aa_code)
 
                     # if the parent aa code from modres isnt a standard resid, go to alternate
                     # methods below which will only work for rows which have a uniprot code attached
@@ -1665,94 +1597,16 @@ class PDB(object):
                                                     standard_resids_inv[aa_interest])
                                 list_prev_mod_resids[line[21] + str(aa_num)] = standard_resids_inv[aa_interest]
 
-                                # edit the fasta file to change the code at desired position
-                                fasta_name = os.path.join(self.raw_dir,
-                                                          f'{pdb.split("-")[0]}.fasta')
-                                if os.path.getsize(fasta_name) == 0:
-                                    self.download_fasta(pdb=pdb)
-                                try:
-                                    f = open(fasta_name, 'r')
-                                    fasta_headers = []
-                                    fasta_chain_letters = []
-                                    fasta_seqs = []
-                                    for fasta_line in f:
-                                        if ">" in fasta_line:
-                                            fasta_headers.append(fasta_line)
-                                            chain_raw_info = fasta_line.split("|")[1][6:].split(",")
-                                            if len(chain_raw_info[0]) == 1:
-                                                chain_info = chain_raw_info
-                                            else:
-                                                chain_info = [a.strip()[0] for a in chain_raw_info]
-                                            fasta_chain_letters.append(chain_info)
-                                            if "fasta_seq" in locals():
-                                                fasta_seqs.append(fasta_seq)
-
-                                            fasta_seq = []
-
-                                        else:
-                                            fasta_seq.append(fasta_line)
-
-                                    fasta_seqs.append(fasta_seq)
-                                    f.close()
-
-                                    new_fasta = open(fasta_name, 'w')
-                                    for header, chain, seq in zip(fasta_headers,
-                                                                fasta_chain_letters,
-                                                                fasta_seqs):
-                                        new_fasta.write(header)
-                                        seq = seq[0].strip()
-                                        if chain[0] == line[21]:
-
-                                            F = bb.Molecule()
-                                            F.import_pdb(filename=read_file_path,
-                                                         include_hetatm=True)
-                                            F = F.get_subset(F.atomselect('*', '*', 'CA',
-                                                                        use_resname=True,
-                                                                        get_index=True)[1])
-                                            subset_data = F.data.iloc[F.atomselect('*', '*', 'CA',
-                                                                                use_resname=True,
-                                                                                get_index=True)[1]]
-                                            pdb_seqs = {}
-                                            for chain in list(OrderedDict.fromkeys(subset_data['chain'])):
-                                                tmp_data = subset_data[subset_data['chain'] == chain]
-                                                pdb_seqs[chain] = ''.join([STANDARD_RESIDS[a] if a in
-                                                                           list(STANDARD_RESIDS.keys())
-                                                                        else 'X' for a in
-                                                                        list(tmp_data['resname'])])
-                                            chain_res_list = sorted(list(subset_data.loc[subset_data['chain'] == line[21],
-                                                                                         'resid']))
-                                            aligner = PairwiseAligner()
-                                            aligner.substitution_matrix = substitution_matrices.load("BLOSUM62")
-                                            aligner.open_gap_score = -11
-                                            aligner.extend_gap_score = -11
-                                            aligner.end_gap_score = 0.0
-                                            alignment = aligner.align(seq, pdb_seqs[line[21]])[0]
-
-                                            for (seq_start, seq_end), (pdb_start, pdb_end) in zip(alignment.aligned[0],
-                                                                                                  alignment.aligned[1]):
-                                                fasta_mapper = dict(zip(range(pdb_start, pdb_end),
-                                                                        range(seq_start, seq_end)))
-
-                                            seq = (seq[:(fasta_mapper[aa_num] - 1)] +
-                                                   aa_interest +
-                                                   seq[fasta_mapper[aa_num]:])
-
-                                        seq = seq + '\n'
-                                        new_fasta.write(seq)
-                                    new_fasta.close()
-
-                                except Exception as e:
-                                    print(f'FASTA file parsing failed. Error: {str(e)}')
-                                    if 'f' in locals():
-                                        f.close()
-                                    fasta_chains = {}
+                                self._revert_mod_in_fasta(pdb, line, read_file_path,
+                                                          aa_num, parent_aa_code)
 
                         else:
                             # this could be left as continue if you wanted to leave a gap and try
                             # and get modeller to patch as unknown, though most features would fail
                             # with this, hence why it is left to block these structures
-                            raise Exception(f'Error in patching file: could not get residue type for '
-                                            f'modified residue to convert to standard; file: {pdb}')
+                            raise Exception(f'Error in patching file: could not get residue '
+                                            f'type for modified residue to convert to standard; '
+                                            f'file: {pdb}')
 
             # write lines and ignore hydrogen atoms
             if line[:4] == 'ATOM':
@@ -1786,6 +1640,111 @@ class PDB(object):
         os.remove(read_file_path)
 
         return replacement_dict, representative_struc
+
+
+    def _revert_mod_in_fasta(self, pdb, line, read_file_path, aa_num, parent_aa_code):
+        '''
+        Change the modification back to the standard amino acid in the fasta file when rewriting
+        a pdb file to allow Modeller to act on the file and fill from the fasta with the correct
+        amino acids.
+
+        :param pdb: name of pdb file acting on
+        :type pdb: str
+        :param line: exact line of pdb file being acted on
+        :type line: str
+        :param read_file_path: path to the pdb file acting on
+        :type read_file_path: str
+        :param aa_num: Number of the amino acid in the protein that is being reverted
+        :type aa_num: int
+        :param parent_aa_code: amino acid code of the amino acid being reverted to
+        :type parent_aa_code: str
+        '''
+        # add mod into the fasta file for modeller to work with - as modeller
+        # reads this in to patch with
+        fasta_name = os.path.join(self.raw_dir, f'{pdb.split("-")[0]}.fasta')
+        if os.path.getsize(fasta_name) == 0:
+            self.download_fasta(pdb=pdb)
+        try:
+            f = open(fasta_name, 'r')
+            fasta_headers = []
+            fasta_chain_letters = []
+            fasta_seqs = []
+            for fasta_line in f:
+                if ">" in fasta_line:
+                    fasta_headers.append(fasta_line)
+                    chain_raw_info = fasta_line.split("|")[1][6:].split(",")
+                    if len(chain_raw_info[0]) == 1:
+                        chain_info = chain_raw_info
+                    else:
+                        chain_info = [a.strip()[0] for a in chain_raw_info]
+                    fasta_chain_letters.append(chain_info)
+                    if "fasta_seq" in locals():
+                        fasta_seqs.append(fasta_seq)
+
+                    fasta_seq = []
+
+                else:
+                    fasta_seq.append(fasta_line)
+
+            fasta_seqs.append(fasta_seq)
+            f.close()
+
+            new_seqs = []
+            for header, chain, seq in zip(fasta_headers,
+                                        fasta_chain_letters,
+                                        fasta_seqs):
+                seq = seq[0].strip()
+
+                if chain[0] == line[21]:
+                    F = bb.Molecule()
+                    F.import_pdb(filename=read_file_path, include_hetatm=True)
+                    F = F.get_subset(F.atomselect('*', '*', 'CA',
+                                                use_resname=True,
+                                                get_index=True)[1])
+                    subset_data = F.data.iloc[F.atomselect('*', '*', 'CA',
+                                                        use_resname=True,
+                                                        get_index=True)[1]]
+                    pdb_seqs = {}
+                    for chain in list(OrderedDict.fromkeys(subset_data['chain'])):
+                        tmp_data = subset_data[subset_data['chain'] == chain]
+                        pdb_seqs[chain] = ''.join([STANDARD_RESIDS[a] if a in
+                                                    list(STANDARD_RESIDS.keys())
+                                                else 'X' for a in
+                                                list(tmp_data['resname'])])
+                    chain_res_list = sorted(list(subset_data.loc[subset_data['chain'] == line[21],
+                                                                    'resid']))
+                    aligner = PairwiseAligner()
+                    aligner.substitution_matrix = substitution_matrices.load("BLOSUM62")
+                    aligner.open_gap_score = -11
+                    aligner.extend_gap_score = -11
+                    aligner.end_gap_score = 0.0
+                    alignment = aligner.align(seq, pdb_seqs[line[21]])[0]
+
+                    fasta_position = {}
+                    blocks = zip(alignment.aligned[0], alignment.aligned[1])
+
+                    for (seq_start, seq_end), (pdb_start, pdb_end) in blocks:
+                        for offset in range(pdb_end - pdb_start):
+                            resid_num = chain_res_list[pdb_start + offset]
+                            fasta_position[resid_num] = seq_start + offset
+
+                    site = fasta_position[aa_num]
+                    parent_letter = STANDARD_RESIDS[parent_aa_code]
+                    if seq[site] != parent_letter:
+                        seq = seq[:site] + parent_letter + seq[site + 1:]
+
+                new_seqs.append(seq)
+
+            with open(fasta_name, 'w') as new_fasta:
+                for header, seq in zip(fasta_headers, new_seqs):
+                    new_fasta.write(header)
+                    new_fasta.write(seq + '\n')
+
+        except Exception as e:
+            print(f'FASTA file parsing failed. Error: {str(e)}')
+            if 'f' in locals():
+                f.close()
+            fasta_chains = {}
 
 
     def split_struc_nmr(self, pdb, rep_struc=1):
@@ -1849,30 +1808,33 @@ class PDB(object):
 
                     elif re.search('ENDMDL', line):
                         selec_nmr_conf = self.nmr_conformer_selection
-                        max_conf = self.max_nmr_conformers
-                        keep_conf = (number in selec_nmr_conf if isinstance(selec_nmr_conf, list)
-                                     else number == rep_struc if selec_nmr_conf == 'representative'
-                                     else max_conf is None or number <= max_conf)
+                        max_confs = self.max_nmr_conformers
+
+                        if isinstance(selec_nmr_conf, list):
+                            keep_conf = number in selec_nmr_conf
+                        elif selec_nmr_conf == 'representative':
+                            keep_conf = number == rep_struc
+                        else:
+                            keep_conf = max_confs is None or number <= max_confs
+
                         f_write.write(line)
                         f_write.close()
                         if not keep_conf:
                             os.remove(path_rename)
 
-                        if isinstance(self.nmr_conformer_selection, list):
-                            if number in self.nmr_conformer_selection:
+                        if isinstance(selec_nmr_conf, list):
+                            if keep_conf:
                                 nmr_conf_list_written[number] = True
+                            finished = all(nmr_conf_list_written.values())
+                        elif selec_nmr_conf == 'representative':
+                            finished = number == rep_struc
+                        else:
+                            finished = max_confs is not None and number >= max_confs
 
-                            if all(nmr_conf_list_written.values()):
-                                break
-
-                        elif self.nmr_conformer_selection == 'first':
-                            if number > self.max_nmr_conformers:
-                                break
-
-                        elif self.nmr_conformer_selection == 'representative':
-                            if number == rep_struc:
-                                break
-
+                        if finished:
+                            f.close()
+                            os.remove(path)
+                            break
 
                         number += 1
 

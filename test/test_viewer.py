@@ -48,6 +48,13 @@ class Test_Viewer(unittest.TestCase):
         response = client.get("/")
         self.assertEqual(response.status_code, 200)
 
+    def test_check_GO_terms_loaded(self):
+        self.assertTrue(len(self.V.GO_codes) > 0)
+        self.assertTrue(len(self.V.GO_codes_reverse) > 0)
+        self.assertTrue(len(self.V.GO_dict) > 0)
+        self.assertTrue(len(self.V.GO_list) > 0)
+        self.assertTrue(len(self.V.GO_display_names) > 0)
+
 
 if __name__ == "__main__":
     unittest.main()

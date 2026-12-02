@@ -14,9 +14,9 @@
   "platform": null
  },
  "openmm_version": "8.6.1",
- "date": "2026-11-16T07:52:58",
+ "date": "2026-12-02T01:04:35",
  "platform_used": "CPU",
- "energy_initial_kj_mol": -74824.83539119881,
- "energy_final_kj_mol": -95929.2236081979,
- "heavy_atom_rmsd_a": 0.6278921038886764
+ "energy_initial_kj_mol": -76041.37355132942,
+ "energy_final_kj_mol": -95963.05714954656,
+ "heavy_atom_rmsd_a": 0.619925549523269
 }

@@ -104,6 +104,25 @@ class Analysis:
         return df_query
 
 
+    def _statistics_columns(self, df_agg):
+        '''
+        Return a set of column names for all features present in df_agg. Returns (feature,
+        statistic,column) for each feature.
+        
+        :param df_agg: Aggregated dataframe of measurements
+        :type df_agg: Pandas DataFrame
+        '''
+        sets_found = []
+        metadata = non_feature_columns(df_agg.columns)
+        for col in df_agg.columns:
+            if col in metadata or '_' not in col:
+                continue
+            feat, stat = col.rsplit('_', 1)
+            if stat in AGG_LABELS:
+                sets_found.append((feat, stat, col))
+        return sets_found
+
+
     def plot_feature_histogram(self, plot_type='all', feature='', agg_type='', uniprot='',
                                chain='', resid='', save_name='', show_graph=True):
         '''
@@ -209,14 +228,19 @@ class Analysis:
                     print('No aggregation type given, using avg')
                     agg_type = 'avg'
 
-                suffix = {'median': 'med', 'random': 'rand'}.get(agg_type, agg_type)
-                agg_feature = f'{feature}_{suffix}'
-
                 agg = Aggregation(df_measurements=df_plot,
                                   outdir=self.outdir,
                                 aggregation_method=agg_type,
                                 features_to_include=[feature])
                 df_plot = agg.aggregate_data()
+
+                cols = self._statistics_columns(df_plot)
+                feats_found = [f for f,_,_ in cols]
+                if len(feats_found) != len(set(feats_found)):
+                    raise ValueError(f'>> Aggregation \'{agg_type}\' gives several statistics'
+                                     f'per feature. Use plot_type=\'agg\' to plot all.')
+
+                agg_feature = [c for f, s, c in cols if f == feature and s == agg_type][0]
 
                 fig, ax = plt.subplots()
                 fig.set_figheight(8)
@@ -224,12 +248,16 @@ class Analysis:
 
                 x_left = df_plot[agg_feature].min()
                 x_right = df_plot[agg_feature].max()
-                step=feature_histwidths[feature]
+                step=feature_histwidths.get(feature, '')
+                if step == '':
+                    kwargs = {}
+                else:
+                    kwargs = {'bins': np.arange(x_left, x_right, step)}
 
                 palatinate_colour = '#682860'
                 ax.hist(df_plot[agg_feature], rwidth=1, density=True,
-                        histtype='bar', bins=np.arange(x_left, x_right, step),
-                        color=palatinate_colour, alpha=0.5, label='')
+                        histtype='bar', color=palatinate_colour, alpha=0.5,
+                        label='', **kwargs)
                 sns.kdeplot(df_plot[agg_feature], color=palatinate_colour,
                             clip=(x_left, x_right), ax=ax)
                 ax.set_xlabel(FEATURE_LABELS[feature])
@@ -261,27 +289,28 @@ class Analysis:
                                 aggregation_method=agg_type,
                                 features_to_include=feat_cols)
                 df_plot = agg.aggregate_data()
-                new_feat_cols = [a.split('_')[0] for a in df_plot.columns if a not in non_feat_cols]
 
-                if 'arc' in new_feat_cols:
-                    new_feat_cols.remove('arc')
-                    new_feat_cols.append('arc_length')
+                cols = self._statistics_columns(df_plot)
+                feats_found = [f for f,_,_ in cols]
+                if len(feats_found) != len(set(feats_found)):
+                    raise ValueError(f'>> Aggregation \'{agg_type}\' gives several statistics'
+                                     f'per feature. Use plot_type=\'agg\' to plot all.')
 
-                lost_cols = [a for a in feat_cols if a not in new_feat_cols]
+                lost_cols = [a for a in feat_cols if a not in feats_found]
                 if lost_cols:
                     print(f'>> Lost feature columns {", ".join(lost_cols)} when aggregating, '
                           f'will not be included in the graph output')
 
-                if len(new_feat_cols) <= 9:
+                if len(feats_found) <= 9:
                     col_len = 3
-                elif len(new_feat_cols) <= 16:
+                elif len(feats_found) <= 16:
                     col_len = 4
                 else:
                     col_len = 5
 
-                row_len = math.ceil(len(new_feat_cols) / col_len)
+                row_len = math.ceil(len(feats_found) / col_len)
 
-                fig, axs = plt.subplots(row_len, col_len)
+                fig, axs = plt.subplots(row_len, col_len, squeeze=False)
                 fig.set_figheight(12)
                 fig.set_figwidth(12)
                 fig.suptitle(f'Histogram All Features Analysis: Aggregation Type={agg_type}')
@@ -289,7 +318,7 @@ class Analysis:
                                     wspace=0.27, hspace=0.25)
 
                 used_plots = []
-                for i, feat in enumerate(new_feat_cols):
+                for i, feat in enumerate(feats_found):
                     agg_feature = f'{feat}_{agg_type}'
                     row = math.floor(i / col_len)
                     col = i % col_len
@@ -297,12 +326,15 @@ class Analysis:
 
                     x_left = df_plot[agg_feature].min()
                     x_right = df_plot[agg_feature].max()
-                    step=feature_histwidths[feat]
+                    step=feature_histwidths.get(feature, '')
+                    if step == '':
+                        kwargs = {}
+                    else:
+                        kwargs = {'bins': np.arange(x_left, x_right, step)}
 
                     palatinate_colour = '#682860'
                     axs[row,col].hist(df_plot[agg_feature], rwidth=1, density=True, histtype='bar',
-                            bins=np.arange(x_left, x_right, step), color=palatinate_colour,
-                            alpha=0.5, label='')
+                            color=palatinate_colour, alpha=0.5, label='', **kwargs)
                     sns.kdeplot(df_plot[agg_feature], color=palatinate_colour,
                                 clip=(x_left, x_right), ax=axs[row,col])
                     axs[row,col].set_xlabel(FEATURE_LABELS[feat])
@@ -336,7 +368,7 @@ class Analysis:
 
                 row_len = math.ceil(len(agg_types) / col_len)
 
-                fig, axs = plt.subplots(row_len, col_len)
+                fig, axs = plt.subplots(row_len, col_len, squeeze=False)
                 fig.set_figheight(12)
                 fig.set_figwidth(12)
                 fig.suptitle(f'Histogram All Aggregation Analysis; Feature: '
@@ -353,12 +385,16 @@ class Analysis:
 
                     x_left = df_plot[agg_feature].min()
                     x_right = df_plot[agg_feature].max()
-                    step=feature_histwidths[feature]
+                    step=feature_histwidths.get(feature, '')
+                    if step == '':
+                        kwargs = {}
+                    else:
+                        kwargs = {'bins': np.arange(x_left, x_right, step)}
 
                     palatinate_colour = '#682860'
                     axs[row,col].hist(df_plot[agg_feature], rwidth=1, density=True,
-                                      histtype='bar', bins=np.arange(x_left, x_right, step),
-                                      color=palatinate_colour, alpha=0.5, label='')
+                                      histtype='bar', color=palatinate_colour,
+                                      alpha=0.5, label='', **kwargs)
                     sns.kdeplot(df_plot[agg_feature], color=palatinate_colour,
                                 clip=(x_left, x_right), ax=axs[row,col])
                     axs[row,col].set_xlabel(FEATURE_LABELS[feature])
@@ -845,8 +881,8 @@ class Analysis:
             options based on optimal values of features and weightings applied.
         :rtype: pandas.DataFrame
         '''
-        # go over the weights to make sure the values are good and then matches the number of features
-        feat_weights = weights
+        # go over the weights, make sure the values are good, matches the number of features
+        feat_weights = list(weights) if isinstance(weights, list) else weights
         try:
             if isinstance(feat_weights, float) or isinstance(feat_weights, int):
                 if feat_weights == 0.5:
@@ -857,9 +893,9 @@ class Analysis:
                         feat_weights = [1/len(features)] * len(features)
 
                 elif len(features) == 2:
-                    print(f'>> 1 weight given, 2 features, assigning given weight ({feat_weights}) to '
-                          f'first feature ({features[0]}), second feature ({features[1]}) will '
-                          f'take {1-feat_weights} for weighting.')
+                    print(f'>> 1 weight given, 2 features, assigning given weight '
+                          f'({feat_weights}) to first feature ({features[0]}), second '
+                          f'feature ({features[1]}) will take {1-feat_weights} for weighting.')
                     feat_weights = [feat_weights, 1-feat_weights]
 
                 else:
@@ -1122,7 +1158,8 @@ class Analysis:
         return df
 
 
-    def aggregate_data(self, agg_type='minmax', **kwargs):
+    def aggregate_data(self, agg_type='minmax',
+                       save_name="measures_aggregated.csv", **kwargs):
         '''
         Perform aggregation on the measures dataset that has been passed to the aggregation
         class. This calls the Aggregation class and performs the aggregation based on the
@@ -1131,26 +1168,32 @@ class Analysis:
         dataframe in analysis df_agg to be the output of the dataframe and also returns it.
         Unless otherwise set, features_to_include will be set to all features that are
         present in the measurements dataframe.
+
+        :param agg_type: the type of aggregation to be applied to the dataframe
+        :type agg_type: str
+        :param outname: the name of the csv file that the output is written to
+        :type outname: str
         '''
         agg_init_params = inspect.signature(Aggregation.__init__)
         agg_init_param_names = [a.name for a in agg_init_params.parameters.values()]
 
-        kwargs = {k:v for (k,v) in kwargs.items() if k in agg_init_param_names}
+        knonwn_kwargs = {k:v for (k,v) in kwargs.items() if k in agg_init_param_names}
         unknown_kwargs = [k for k,_ in kwargs.items() if k not in agg_init_param_names]
 
         if unknown_kwargs:
             raise ValueError(f'>> Values given as arguments were not recognised as inputs for '
                              f'aggregation: {', '.join(unknown_kwargs)}. Please check the input.')
 
-        if 'features_to_include' not in list(kwargs):
-            kwargs['features_to_include'] = [a for a in self.df.columns if
+        if 'features_to_include' not in list(knonwn_kwargs):
+            knonwn_kwargs['features_to_include'] = [a for a in self.df.columns if
                                              a not in non_feature_columns(self.df.columns)]
 
         agg = Aggregation(df_measurements=self.df,
                         outdir=self.outdir,
                         aggregation_method=agg_type,
-                        **kwargs)
+                        **knonwn_kwargs)
         self.df_agg = agg.aggregate_data()
+        agg.save_state(outname=save_name)
 
         return self.df_agg
 
@@ -1187,18 +1230,25 @@ class Analysis:
         :rtype: numpy arrays
         '''
         df_in = df_in.copy()
+        vector_prefixes = {'aev': 'AEV_',
+                           'evolution': 'EVL_'}
         key = ['Uniprot_Entry', 'Resid']
+
+        non_agg_print = '>> Data to convert to numpy array is not aggregated. Training ML ' \
+                        'models on data that is not aggregated may lead to inflated ' \
+                        'prediction metrics. Be careful splitting data downstream in models.'
 
         data_aggregated_bool = not df_in.duplicated(subset=key).any()
         if 'Source' in df_in.columns:
             data_agg_source_pool_bool = not df_in.duplicated(subset=key+['Source']).any()
         else:
-            data_agg_source_pool_bool = True
+            if len(df_in) != len(df_in.drop_duplicates(subset=key)):
+                data_agg_source_pool_bool = False
+            else:
+                data_agg_source_pool_bool = True
 
         if not data_aggregated_bool and not data_agg_source_pool_bool:
-            print('>> Data to convert to numpy array is not aggregated. Training ML models on '
-                  'data that is not aggregated may lead to inflated prediction metrics. Be careful'
-                  'splitting data downstream in models.')
+            print(non_agg_print)
 
         if output_goterms:
             UP = Uniprot(outdir=self.outdir)
@@ -1224,8 +1274,17 @@ class Analysis:
         meta_data = df_in[[a for a in metadata_cols if a != 'class']].reset_index(drop=True)
 
         X_all = df_in.drop(columns=metadata_cols)
-        unrequired_features = [a for a in X_all.columns if not
-                            any(a == f or a.startswith(f + '_') for f in self.features_to_analyse)]
+        wanted_cols = []
+        for col in X_all.columns:
+            for feat in self.features_to_analyse:
+                is_scalar = col == feat or col.startswith(feat + '_')
+                is_vector = False
+                if feat in vector_prefixes:
+                    is_vector = col.startswith(vector_prefixes[feat])
+                if is_scalar or is_vector:
+                    wanted_cols.append(col)
+                    break
+        unrequired_features = [a for a in X_all.columns if a not in wanted_cols]
         X_all = X_all.drop(columns=unrequired_features)
         feature_names = list(X_all.columns)
         X = X_all.to_numpy()
@@ -1404,5 +1463,5 @@ class Analysis:
 if __name__ == '__main__':
     df_test = pd.read_csv(f'data{os.sep}measures_CannData_all_12.05.25.csv')
     analysis = Analysis(df_test, outdir='result')
-    analysis.relative_best(feat_weights=0.5, features=['depth', 'sasa', 'phi', 'das'])
+    analysis.relative_best(weights=0.5, features=['depth', 'sasa', 'phi', 'das'])
     print(analysis.df_sub)

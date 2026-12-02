@@ -46,7 +46,8 @@ class Test_Patcher(unittest.TestCase):
         pdb = f"{self.outdir}{os.sep}conformations{os.sep}2MWS-alt-1.pdb"
         fasta = f"{self.outdir}{os.sep}conformations{os.sep}2MWS.fasta"
         gap = 10
-        outname, largest, geometry = self.P.curate(pdb=pdb, fasta=fasta, outdir=self.outdir, gap=gap)
+        outname, largest, geometry = self.P.curate(pdb=pdb, fasta=fasta,
+                                                   outdir=self.outdir, gap=gap)
         self.assertTrue(os.path.isfile(outname))
         self.assertEqual(largest, 0)
 
@@ -59,7 +60,8 @@ class Test_Patcher(unittest.TestCase):
         pdb = f"{self.outdir}{os.sep}conformations{os.sep}2MWS-alt-1.pdb"
         fasta = f"{self.outdir}{os.sep}conformations{os.sep}2MWS.fasta"
         before = self._chain_centroids(pdb)
-        outname, _, _ = self.P.curate(pdb=pdb, fasta=fasta, outdir=self.outdir, gap=10)
+        outname, _, _ = self.P.curate(pdb=pdb, fasta=fasta,
+                                      outdir=self.outdir, gap=10)
         after = self._chain_centroids(outname)
 
         self.assertEqual(sorted(before), sorted(after))

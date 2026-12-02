@@ -95,9 +95,10 @@ class Viewer(object):
 
         with redirect_stdout(io.StringIO()) as f:
             self.A = Aggregation(df_measurements=self.df_scalar_measures,
-                                aggregation_method='all',
-                                features_to_include='all',
-                                aev_red_method='pca')
+                                 outdir=self.outdir,
+                                 aggregation_method='all',
+                                 features_to_include='all',
+                                 aev_red_method='pca')
             self.df_agg = self.A.aggregate_data()
             self.df_agg.columns.name = 'Feature'
             self.res_key = [a for a in ['Uniprot_Entry', 'Chain', 'Resid']
@@ -108,9 +109,8 @@ class Viewer(object):
                                     features_to_analyse=self.features)
 
             self.U = Uniprot(outdir=self.outdir)
-            if os.path.exists(os.path.join(self.outdir, 'GO_metadata.json')):
-                self.U.load_GO_metadata(os.path.join(self.outdir, 'GO_metadata.json'))
-            else:
+            self.U.load_GO_metadata()
+            if not self.U.GO_dict:
                 self.U.GO_get_data(uniprot=list(self.df_scalar_measures['Uniprot_Entry']))
             self.GO_codes = {k: f'{k}: {v}' for k,v in self.U.code_to_name.items()}
             self.GO_codes_reverse = {v:k for k,v in self.GO_codes.items()}
@@ -364,7 +364,7 @@ class Viewer(object):
                             ),
 
                             dcc.RadioItems(
-                                ['Together', 'Seperate'],
+                                ['Together', 'Separate'],
                                 'Together',
                                 id='crossfilter-chain-split-type',
                                 labelStyle={'display': 'inline-block', 'marginTop': '5px'}
@@ -382,7 +382,7 @@ class Viewer(object):
                             ),
 
                             dcc.RadioItems(
-                                ['Together', 'Seperate'],
+                                ['Together', 'Separate'],
                                 'Together',
                                 id='crossfilter-resid-split-type',
                                 labelStyle={'display': 'inline-block', 'marginTop': '5px'}
@@ -946,10 +946,10 @@ class Viewer(object):
             elif chain_split == 'Together' and resid_split == 'Together':
                 fig = px.histogram(dff, x=feature, marginal='rug',
                                    color_discrete_sequence=['#682860'], nbins=nbins)
-            elif chain_split == 'Together' and resid_split == 'Seperate':
+            elif chain_split == 'Together' and resid_split == 'Separate':
                 fig = px.histogram(dff, x=feature, marginal='rug',
                                    nbins=nbins, color='Resid')
-            elif chain_split == 'Seperate' and resid_split == 'Together':
+            elif chain_split == 'Separate' and resid_split == 'Together':
                 if 'Chain' in dff.columns:
                     fig = px.histogram(dff, x=feature, marginal='rug',
                                         nbins=nbins, color='Chain')

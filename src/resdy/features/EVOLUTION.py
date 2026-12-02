@@ -140,28 +140,32 @@ class EVOLUTION():
                 M.import_pdb(path, include_hetatm=True)
 
             if self.include_modified:
-                idx_nz = M.atomselect('*',
+                idx_anchor = M.atomselect('*',
                                       (self.aa_properties['non_modified_codes'] + self.aa_properties['modified_codes']),
                                       self.aa_properties['atom_select_names_modified'],
                                       use_resname=True, get_index=True)[1]
-                # due to wider selection criteria, possible to get more than 1 hit per residue of interest, remove duplicates
-                key_res_chain = zip(list(M.data['resid'].values[idx_nz]), list(M.data['chain'].values[idx_nz]))
+                # due to wider selection criteria, possible to get more than
+                # 1 hit per residue of interest, remove duplicates
+                key_res_chain = zip(list(M.data['resid'].values[idx_anchor]),
+                                    list(M.data['chain'].values[idx_anchor]))
                 pairs_seen, keep_pos = set(), []
-                for pair, pos in zip(key_res_chain, range(len(idx_nz))):
+                for pair, pos in zip(key_res_chain, range(len(idx_anchor))):
                     if pair not in pairs_seen:
                         pairs_seen.add(pair)
                         keep_pos.append(pos)
-                idx_nz = idx_nz[keep_pos]
+                idx_anchor = idx_anchor[keep_pos]
 
             else:
-                idx_nz = M.atomselect('*',
+                idx_anchor = M.atomselect('*',
                                       self.aa_properties['non_modified_codes'],
                                       self.aa_properties['atom_select_names_nonmod'],
                                       use_resname=True, get_index=True)[1]
 
-            lys_res_nums = list(M.data['resid'][idx_nz])
-            list_chains = list(M.data['chain'][idx_nz])
-            list_modified = list(a in self.aa_properties['modified_codes'] for a in list(M.data['resname'][idx_nz]))
+            res_intrst_nums = list(M.data['resid'][idx_anchor])
+            list_chains = list(M.data['chain'][idx_anchor])
+            list_anchors = list(M.data['name'][idx_anchor])
+            list_modified = list(a in self.aa_properties['modified_codes'] for
+                                 a in list(M.data['resname'][idx_anchor]))
 
             c_alpha_idxs = M.atomselect('*', '*', 'CA', use_resname=True, get_index=True)[1]
             subset_data = M.data.iloc[c_alpha_idxs]
@@ -191,7 +195,8 @@ class EVOLUTION():
             pdb_seqs = {}
             for chain in list(OrderedDict.fromkeys(subset_data['chain'])):
                 tmp_data = subset_data[subset_data['chain'] == chain]
-                pdb_seqs[chain] = ''.join([_catch(lambda : protein_letters_dict[a.upper()]) for a in list(tmp_data['resname'])])
+                pdb_seqs[chain] = ''.join([_catch(lambda : protein_letters_dict[a.upper()]) for
+                                           a in list(tmp_data['resname'])])
 
             resid_to_index = {}
             for chain in pdb_seqs:
@@ -200,20 +205,29 @@ class EVOLUTION():
                     resid_to_index[(chain, int(res))] = pos
 
         except Exception as e:
-            if self.record_errors: report_error_to_file('Evolution - ESM 1', path, str(e), self.error_filename)
-            print(f'Evolution ESM Calculation: 1 - could not extract the sequence from the protein file given: {e}')
-            return pd.DataFrame(columns=['Chain', 'Resid', 'esm'])
+            if self.record_errors:
+                report_error_to_file('Evolution - ESM 1', path, str(e), self.error_filename)
+            print(f'Evolution ESM Calculation: 1 - could not extract the sequence '
+                  f'from the protein file given: {e}')
+            return pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'evolution'])
 
 
-        # 2: Extract local sequences based on the overall chain, submit sections to esm, record to dataframe
-        df_esm = pd.DataFrame(columns=['Chain', 'Resid', 'evolution'])
+        # 2: Extract local sequences based on the overall chain,
+        # submit sections to esm, record to dataframe
+        df_esm = pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'evolution'])
 
-        for idx, (lys_chain, lys_num) in enumerate(zip(list_chains, lys_res_nums)):
+        for idx, (res_intrst_chain,
+                  res_intrst_num,
+                  res_intrst_anchor) in enumerate(zip(list_chains,
+                                                      res_intrst_nums,
+                                                      list_anchors)):
             try:
-                seq = pdb_seqs[lys_chain]
-                seq_lys_index = resid_to_index.get((lys_chain, int(lys_num)))
+                seq = pdb_seqs[res_intrst_chain]
+                seq_lys_index = resid_to_index.get((res_intrst_chain, int(res_intrst_num)))
+
                 if seq_lys_index is None:
-                    print(f'> Res {lys_num} on chain {lys_chain} has no CA in {path}, skipped')
+                    print(f'> Res {res_intrst_num} on chain {res_intrst_chain} '
+                          f'has no CA in {path}, skipped')
                     continue
 
                 start_idx = seq_lys_index - self.num_add_aa
@@ -234,41 +248,52 @@ class EVOLUTION():
                 data = [("1", seq)]
                 batch_labels, batch_strings, batch_tokens = self.batch_converter(data)
                 batch_tokens = batch_tokens.to(device=self.device)
+
                 with self.torch.no_grad():
-                    results = self.esm2_model_650M(batch_tokens, repr_layers=[33], return_contacts=False)
+                    results = self.esm2_model_650M(batch_tokens,
+                                                   repr_layers=[33],
+                                                   return_contacts=False)
                     seq_encode_tokens = results["representations"][33]
-                    seq_out = seq_encode_tokens[0, self.num_add_aa + 1, :]  # this bit of code can be used to extract a direct lysine representation without dimension reduction
+                    # this bit of code can be used to extract a direct lysine
+                    # representation without dimension reduction
+                    seq_out = seq_encode_tokens[0, self.num_add_aa + 1, :]
                     seq_out = seq_out.to('cpu')
 
                 if self.include_modified:
                     df_esm = pd.concat([df_esm,
-                                        pd.DataFrame([{'Chain': lys_chain,
-                                                       'Resid': lys_num,
+                                        pd.DataFrame([{'Chain': res_intrst_chain,
+                                                       'Resid': res_intrst_num,
+                                                       'Anchor': res_intrst_anchor,
                                                        'evolution': str(seq_out.tolist()),
                                                        'Modified': list_modified[idx]}])],
                                        ignore_index=True)
                 else:
                     df_esm = pd.concat([df_esm,
-                                        pd.DataFrame([{'Chain': lys_chain,
-                                                       'Resid': lys_num,
+                                        pd.DataFrame([{'Chain': res_intrst_chain,
+                                                       'Resid': res_intrst_num,
+                                                       'Anchor': res_intrst_anchor,
                                                        'evolution': str(seq_out.tolist())}])],
                                        ignore_index=True)
 
             except Exception as e:
-                if self.record_errors: report_error_to_file('Evolution ESM 2', path, str(e), self.error_filename)
+                if self.record_errors:
+                    report_error_to_file('Evolution ESM 2', path, str(e), self.error_filename)
                 print(f'Evolution ESM Calculation 2: Failed to encode sequence for uniprot: {path}'
-                      f', chain: {lys_chain}, resid: {lys_num}, error: {e}')
+                      f', chain: {res_intrst_chain}, resid: {res_intrst_num}, error: {e}')
+
                 if self.include_modified:
                     df_esm = pd.concat([df_esm,
-                                        pd.DataFrame([{'Chain': lys_chain,
-                                                       'Resid': lys_num,
+                                        pd.DataFrame([{'Chain': res_intrst_chain,
+                                                       'Resid': res_intrst_num,
+                                                       'Anchor': res_intrst_anchor,
                                                        'evolution': None,
                                                        'Modified': list_modified[idx]}])],
                                        ignore_index=True)
                 else:
                     df_esm = pd.concat([df_esm,
-                                        pd.DataFrame([{'Chain': lys_chain,
-                                                       'Resid': lys_num,
+                                        pd.DataFrame([{'Chain': res_intrst_chain,
+                                                       'Resid': res_intrst_num,
+                                                       'Anchor': res_intrst_anchor,
                                                        'evolution': None}])],
                                        ignore_index=True)
 

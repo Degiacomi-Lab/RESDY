@@ -103,23 +103,26 @@ class PROPKA():
                 if M is None:
                     M = bb.Molecule()
                     M.import_pdb(path, include_hetatm=True)
-    
+
                 idx_mod_res = M.atomselect('*', self.aa_properties['modified_codes'],
                                            'CA', use_resname=True, get_index=True)[1]
-                lys_res_nums = list(M.data['resid'][idx_mod_res])
+                res_intrst_nums = list(M.data['resid'][idx_mod_res])
                 list_chains = list(M.data['chain'][idx_mod_res])
+                list_anchors = list(M.data['name'][idx_mod_res])
                 list_modified = list(a in self.aa_properties['modified_codes'] for a
                                      in list(M.data['resname'][idx_mod_res]))
-                df_mod = pd.DataFrame({'Resid': lys_res_nums,
+                df_mod = pd.DataFrame({'Resid': res_intrst_nums,
                                        'Chain': list_chains,
+                                       'Anchor': list_anchors,
                                        'Modified': list_modified,
-                                       'propka': ['NonTitratable'] * len(lys_res_nums)})
+                                       'propka': ['NonTitratable'] * len(res_intrst_nums)})
             except Exception as e:
                 print(f'>> Failed to identify modified residues for path:{path}. '
                       f'If there are any modified residues present, they may be '
                       f'listed as NaN for this structure. Error: {str(e)}')
         code_for_df = os.path.basename(path).split(".")[0]
-        propka_error_file_name = os.path.join(self.pka_outdir, f"{code_for_df}_propka_errors.txt")
+        propka_error_file_name = os.path.join(self.pka_outdir,
+                                              f"{code_for_df}_propka_errors.txt")
 
         propka_write_output = f'{code_for_df}.pka'
         propka_exist_output = os.path.join(self.pka_outdir, (code_for_df + '.pka'))
@@ -159,21 +162,26 @@ class PROPKA():
                     except Exception:
                         pass
 
-                if self.record_errors: report_error_to_file('PROPKA 1', path, str(e), self.error_filename)
+                if self.record_errors:
+                    report_error_to_file('PROPKA 1', path, str(e), self.error_filename)
                 raise Exception(f'Failed to obtain pKa data (PROPKA): {e}') from e
+
         else:
-            print(f'>> Previous PROPKA file found for pdb file {path}, using this instead of re-running.')
+            print(f'>> Previous PROPKA file found for pdb file {path}, using this '
+                  f'instead of re-running.')
 
         try:
             propka_res_interest_fails = self._parse_propka_errors(propka_error_file_name)
         except Exception as e:
-            if self.record_errors: report_error_to_file('PROPKA 2', path, str(e), self.error_filename)
+            if self.record_errors:
+                report_error_to_file('PROPKA 2', path, str(e), self.error_filename)
             raise Exception(f"Failed extracting PROPKA errors from output file. {e}") from e
 
         try:
             propka_outfile = open(propka_exist_output)
         except Exception as e:
-            if self.record_errors: report_error_to_file('PROPKA 3', path, str(e), self.error_filename)
+            if self.record_errors:
+                report_error_to_file('PROPKA 3', path, str(e), self.error_filename)
             raise Exception(f'Failed to find {propka_exist_output} output file to read') from e
 
         res_interest_numbers = []
@@ -209,7 +217,8 @@ class PROPKA():
 
         except Exception as e:
             propka_outfile.close()
-            if self.record_errors: report_error_to_file('PROPKA 5', path, str(e), self.error_filename)
+            if self.record_errors:
+                report_error_to_file('PROPKA 5', path, str(e), self.error_filename)
             raise Exception(f'Failure parsing {code_for_df}.pka, error: {e}') from e
 
         try:
@@ -220,14 +229,15 @@ class PROPKA():
             df_propka = df_propka.dropna()
             df_propka = df_propka.drop_duplicates(subset=None, keep='first',
                                                   inplace=False, ignore_index=True)
-            
+
             if self.include_modified:
                 df_propka = df_propka.assign(**{'Modified': [False] * len(df_propka)})
                 if len(df_mod) > 0:
                     df_propka = df_propka.set_index(['Resid', 'Chain']).combine_first(df_mod.set_index(['Resid', 'Chain'])).reset_index()
 
         except Exception as e:
-            if self.record_errors: report_error_to_file('PROPKA 6', path, str(e), self.error_filename)
+            if self.record_errors:
+                report_error_to_file('PROPKA 6', path, str(e), self.error_filename)
             raise Exception(f'Failed to construct pKa (PROPKA) dataframe. {e}') from e
 
         return df_propka.sort_values(by='Resid').reset_index(drop=True)
@@ -235,9 +245,9 @@ class PROPKA():
 
     def _parse_propka_errors(self, path):
         '''
-        Parse the PROPKA output file and append the unique chain and resid of any lysines mentioned in
-        it to a DataFrame. This list is returned to main and later the residues in it are removed
-        from the df.
+        Parse the PROPKA output file and append the unique chain and resid of any lysines
+        mentioned in it to a DataFrame. This list is returned to main and later the residues
+        in it are removed from the df.
 
         .. rubric:: Method
 
@@ -274,8 +284,10 @@ class PROPKA():
                     chain = words[2]
                     if resid != '' and chain != '':
                         df_propka_errors = pd.concat([df_propka_errors,
-                                                      pd.DataFrame([{'Chain': chain, 'Resid': resid}])],
+                                                      pd.DataFrame([{'Chain': chain,
+                                                                     'Resid': resid}])],
                                                       axis=0, ignore_index=True)
+
             else:
                 res_interest_raw_2 = re.findall(rf'[\d]*-{self.aa_properties["non_modified_codes"][0]} \(\w\)', line)
                 for line in res_interest_raw_2:
@@ -284,7 +296,8 @@ class PROPKA():
                     chain = words[1].strip(' ()')
                     if resid != '' and chain != '':
                         df_propka_errors = pd.concat([df_propka_errors,
-                                                      pd.DataFrame([{'Chain': chain, 'Resid': resid}])],
+                                                      pd.DataFrame([{'Chain': chain,
+                                                                     'Resid': resid}])],
                                                       axis=0, ignore_index=True)
 
         f.close()

@@ -9,7 +9,6 @@ import requests
 from requests.adapters import HTTPAdapter, Retry
 import pandas as pd
 import numpy as np
-from multiprocessing import cpu_count
 
 #: RCSB GraphQL endpoint, and the query returning the organisms of every polymer entity of an
 #: entry together with the UNIPROT codes each entity maps to.
@@ -160,7 +159,7 @@ class Uniprot(object):
         #check if there is uniprot information available for the protein
         try:
             uniprot_url = 'https://www.uniprot.org/uniprot/' + uniprot_code + '.txt'
-            html_uniprot = urllib.request.urlopen(uniprot_url)
+            html_uniprot = urllib.request.urlopen(uniprot_url, timeout=15)
 
         except Exception as e:
             raise Exception(f'Failed to obtain UNIPROT data for code: {uniprot_code}. {e}') from e
@@ -235,7 +234,8 @@ class Uniprot(object):
 
                     if data is not None:
                         data = data | self.get_pdb_organism_details(pdb_code, uniprot_code)
-                        prot_data = pd.concat([prot_data, pd.DataFrame.from_records(data, index=[0])],
+                        prot_data = pd.concat([prot_data,
+                                               pd.DataFrame.from_records(data, index=[0])],
                                             ignore_index=True)
 
             except Exception as e:
@@ -323,14 +323,9 @@ class Uniprot(object):
         prot_list = self.get_organism_proteins(code=code, reviewed_only=reviewed_only)
         print(f'Extracting protein information for {len(prot_list)} proteins from {code}.')
 
-        self.parallel = True
-
-        with concurrent.futures.ThreadPoolExecutor() as executor:
-            for result in executor.map(self.get_protein_data, prot_list, timeout=60):
-                self.df = pd.concat([self.df, result], ignore_index=True)
+        self._fetch_all_uniprot_info(prot_list, [''] * len(prot_list))
 
         self.df = self.df.drop_duplicates()
-        self.parallel = False
 
 
     def from_csv_file(self, csv_file):
@@ -355,7 +350,6 @@ class Uniprot(object):
         except Exception as e:
             raise Exception(f'Failed to get data from .csv file. {e}') from e
 
-        self.parallel = True
         multi_prot_sets = {'uniprot_code': [],
                            'pdb_code': []}
 
@@ -384,15 +378,53 @@ class Uniprot(object):
                 print(f'>> Error {e}')
                 continue
 
-        with concurrent.futures.ThreadPoolExecutor() as executor:
-            for result in executor.map(self.get_protein_data,
-                                       multi_prot_sets['uniprot_code'],
-                                       multi_prot_sets['pdb_code'],
-                                       timeout=60):
-                self.df = pd.concat([self.df, result], ignore_index=True)
+        self._fetch_all_uniprot_info(multi_prot_sets['uniprot_code'],
+                                     multi_prot_sets['pdb_code'])
 
-        self.df = self.df.drop_duplicates().sort_values(by='Uniprot_Entry')
-        self.parallel = False
+        self.df = self.df.drop_duplicates()
+        self.df = self.df.sort_values(by='Uniprot_Entry')
+        self.df = self.df.reset_index(drop=True)
+
+
+    def _fetch_all_uniprot_info(self, uniprot_codes, pdb_codes):
+        '''
+        Fetch records from uniprot for the lists of uniprot codes and pdb codes given, these
+        lists are produced from teither the from_organims() or from_csv_file() functions. Appends
+        results that are obtained to self.df. The 2 input lists should have correponding values,
+        if no PDB is given, simply pass '' as the corresponding value to the uniprot entry.
+
+        :param uniprot_codes: List of uniprot codes to get information on
+        :type uniprot_codes: list
+        :param pdb_codes: Corresponding list of pdb codes if a specfic one is required from that
+            uniprot code. If none is required for a uniprot code, pass '' for that value in the
+            pdb_code list
+        :type pdb_code: list
+        '''
+
+        if len(uniprot_codes) != len(pdb_codes):
+            raise ValueError('>> Lists given the fetching function are not equal, check inputs.')
+
+        frames = []
+        self.parallel = True
+
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+                executor_outs = []
+
+                for uni, pdb in zip(uniprot_codes, pdb_codes):
+                    details = executor.submit(self.get_protein_data, uni, pdb)
+                    executor_outs.append((uni, details))
+
+                for uni, details in executor_outs:
+                    try:
+                        frames.append(details.result())
+                    except Exception as e:
+                        print(f'>> No data obtained from UNIPROT for {uni}; error: {str(e)}')
+        finally:
+            self.parallel = False
+
+        if frames:
+            self.df = pd.concat([self.df] + frames, ignore_index=True)
 
 
     def filter_by_technique(self, list_of_techniques):
@@ -415,6 +447,7 @@ class Uniprot(object):
         :param outname: Name of the file to write the UP.df dataframe to
         :type outname: str
         '''
+        os.makedirs(self.outdir, exist_ok=True)
         o_p = os.path.join(self.outdir, outname)
         self.df.to_csv(o_p, index_label=False, index=False)
 
@@ -532,12 +565,14 @@ class Uniprot(object):
                         if GO_code not in self.GO_dict.keys():
                             self.GO_dict[GO_code] = [uniprot_code]
                         else:
-                            self.GO_dict[GO_code].append(uniprot_code)
+                            if uniprot_code not in self.GO_dict[GO_code]:
+                                self.GO_dict[GO_code].append(uniprot_code)
 
                         if uniprot_code not in self.uniprot_to_GO.keys():
                             self.uniprot_to_GO[uniprot_code] = [GO_code]
                         else:
-                            self.uniprot_to_GO[uniprot_code].append(GO_code)
+                            if GO_code not in self.uniprot_to_GO[uniprot_code]:
+                                self.uniprot_to_GO[uniprot_code].append(GO_code)
 
                         if GO_word not in self.name_to_code.keys():
                             self.name_to_code[GO_word] = GO_code

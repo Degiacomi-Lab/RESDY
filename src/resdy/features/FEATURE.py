@@ -60,15 +60,17 @@ class FEATURE():
             if M is None:
                 M = bb.Molecule()
                 M.import_pdb(path, include_hetatm=True)
-            df_feature = M.data.loc[M.data['name'] == 'CA', ['resname', 'chain', 'resid']]
+            df_feature = M.data.loc[M.data['name'] == 'CA', ['resname', 'chain', 'name', 'resid']]
 
             if self.include_modified:
                 idx_atom_interest = M.atomselect('*',
                                       (self.aa_properties['non_modified_codes'] + self.aa_properties['modified_codes']),
                                       self.aa_properties['atom_select_names_modified'],
                                       use_resname=True, get_index=True)[1]
-                # due to wider selection criteria, possible to get more than 1 hit per residue of interest, remove duplicates
-                key_res_chain = zip(list(M.data['resid'].values[idx_atom_interest]), list(M.data['chain'].values[idx_atom_interest]))
+                # due to wider selection criteria, possible to get more than
+                # 1 hit per residue of interest, remove duplicates
+                key_res_chain = zip(list(M.data['resid'].values[idx_atom_interest]),
+                                    list(M.data['chain'].values[idx_atom_interest]))
                 pairs_seen, keep_pos = set(), []
                 for pair, pos in zip(key_res_chain, range(len(idx_atom_interest))):
                     if pair not in pairs_seen:
@@ -82,7 +84,8 @@ class FEATURE():
                                       self.aa_properties['atom_select_names_nonmod'],
                                       use_resname=True, get_index=True)[1]
 
-            list_modified = list(a in self.aa_properties['modified_codes'] for a in list(M.data['resname']))
+            list_modified = list(a in self.aa_properties['modified_codes'] for
+                                 a in list(M.data['resname']))
             if self.include_modified:
                 df_feature = df_feature.assign(**{'Modified': list_modified})
 
@@ -93,10 +96,14 @@ class FEATURE():
 
 
         except Exception as e:
-            if self.record_errors: report_error_to_file('FEATURE 1', path, str(e), self.error_filename)
-            print(f'FEATURE Calculation: 1 - could not load and identify the atoms of interest in the target residues of the structure: {e}')
+            if self.record_errors:
+                report_error_to_file('FEATURE 1', path, str(e), self.error_filename)
+            print(f'FEATURE Calculation: 1 - could not load and identify the atoms '
+                  f'of interest in the target residues of the structure: {e}')
 
-        return df_feature.rename(columns={'chain': 'Chain', 'resid': 'Resid'}).reset_index(drop=True)
+        return df_feature.rename(columns={'chain': 'Chain',
+                                          'name': 'Anchor', 
+                                          'resid': 'Resid'}).reset_index(drop=True)
 
 
 if __name__ == '__main__':

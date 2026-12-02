@@ -246,18 +246,18 @@ We recognise that this may not be desired for all users, and as such have given 
 to keep as much or as little of the structures in while the curation of the structures is being
 completed. The following flags can be utilised within the :class:`PDB <resdy.protein.PDB>` class
 to customise the level of curation applied to the structures:
-•	'keep_waters': This boolean parameter allows you to hold onto crystallographic waters present in
-o	the structure if set to True.
-•	'keep_ions': This boolean parameter allows you to keep monoatomic ions in the structure. The ions
-o	in the list to watch out for are defined by DEFAULT_KEPT_IONS at the header of the protein.py
-o	
-•	'keep_ligands': This parameter allows selection of which heteroatom groups to retain in
-o	the structure through a list of the 3 letter codes eg ('HEM', 'NAD'). If you would like to keep
-everything, pass 'all' to this parameter.
-•	'remove_all_modifications': This boolean parameter allows you to control whether amino acids
-o	in the structure remain as in the full crystallographic form or modifications on the side
-chains are removed (default), this is done to allow downstream calculation of features to work
-on as many structures as possible as many programmes can't handle modified amino acids.
+
+- 'keep_waters': This boolean parameter allows you to hold onto crystallographic waters present in
+    the structure if set to True.
+- 'keep_ions': This boolean parameter allows you to keep monoatomic ions in the structure. The ions
+    in the list to watch out for are defined by DEFAULT_KEPT_IONS at the header of the protein.py
+- 'keep_ligands': This parameter allows selection of which heteroatom groups to retain in
+    the structure through a list of the 3 letter codes eg ('HEM', 'NAD'). If you would like to keep
+    everything, pass 'all' to this parameter.
+- 'remove_all_modifications': This boolean parameter allows you to control whether amino acids
+    in the structure remain as in the full crystallographic form or modifications on the side
+    chains are removed (default), this is done to allow downstream calculation of features to work
+    on as many structures as possible as many programmes can't handle modified amino acids.
 
 
 How are protein structures containing DNA/RNA handled?
@@ -269,6 +269,13 @@ protein conformers that have been gathered are realistic structures. Removing DN
 the molecule and treating this as a conformation may not leave the structure in a realistic
 conformation. Therefore, to ensure that data produced through the software is accurate,
 this software will not attempt to curate these structures.
+
+Through the removal of DNA/RNA in the structure, this may leave some protein structures floating
+around that are no longer in contact. While the parts of the structure that remain are
+structurally correct and will be patched accordingly, this may present errors downstream when
+features are calculated on the structures. This may present as extremely large depth values
+(> 100A) for example. The user should ensure to look over the data in the viewer to see the
+extent of this before using for any model runs such that correct filters can be applied.
 
 
 Why is running RESDY in parallel mode taking more cores than set?
@@ -293,3 +300,22 @@ on all feasible proteins within this. This feature is potentially very useful if
 to add in memory intensive features to the codebase. To use, simply pass 
 ``big_protein_mode=True`` to the initialisation of :class:`Measures <resdy.measures.PDB>`.
 
+
+How much data is collected when running the RESDY codebase?
+-----------------------------------------------------------
+
+The amount of data produced varies vastly depending on the number of proteins or size of the
+proteome that you are studying with this code. This will also vary at each stage within the
+code. Uniprot produces minimal data. Protein will produce significant amounts of data, in the
+order of tens of GBs of data. Measures will depend on the features given. Scalar quantities
+such as pKa, depth or sasa will leave a relatively small output file. When including vector
+features such as AEVs of ESM-2 embeddings, this will increase the file size to be around a GB.
+
+
+How much memory is required to run the RESDY codebase?
+------------------------------------------------------
+
+RESDY should be able to run with whatever setup you have got up to the analysis stage. At this
+point, all measurements will be read into memory and so this may constrain the proportion of
+data you are able to analyse at one time. This is unlikely to become an issue unless you are
+working on enormous datasets.

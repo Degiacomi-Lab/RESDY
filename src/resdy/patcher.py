@@ -50,21 +50,29 @@ class Patcher():
             patching of missing residues and missing side chains.
         :type block_bulk_modeller_output: bool
         '''
+        self.block_bulk_modeller_output = block_bulk_modeller_output
+
+        self.env = None
+
+
+    def _setup_modeller_envs(self):
+        '''
+        Setup the Modeller class level environment to use while patching structures.
+        '''
         if not modeller_available:
             raise ImportError(f'>> To patch a structure which has gaps in requires Modeller which '
                               f'is not currently installed. Install modeller with the '
                               f'instructions in the RESDY Github Repo for more details. Error: '
                               f'{str(_modeller_error)}')
 
-        self.block_bulk_modeller_output = block_bulk_modeller_output
+        if not self.env:
+            modeller_print_trap = io.StringIO()
+            with redirect_stdout(modeller_print_trap):
+                self.env = Environ()
+                self.env.io.two_char_chain = True
 
-        modeller_print_trap = io.StringIO()
-        with redirect_stdout(modeller_print_trap):
-            self.env = Environ()
-            self.env.io.two_char_chain = True
-
-        if not block_bulk_modeller_output:
-            print(modeller_print_trap.getvalue())
+            if not self.block_bulk_modeller_output:
+                print(modeller_print_trap.getvalue())
 
 
     def autopatch(self, tmp_folder, fbasename, gap_cutoff=8):
@@ -104,19 +112,22 @@ class Patcher():
         cwd = os.getcwd()
 
         try:
+            self._setup_modeller_envs()
+            self.env.libs.rand_seed = -8123
+
             os.chdir(work_dir)
 
             self._prep_init_files(rel_base)
             seq_name = self._full_align(rel_tmp, rel_base)
-            self._trim_align(rel_tmp, "alignment.seg.ali")
-            patch_status = self._gap_check(rel_tmp, "trimmed_align.ali", gap_cutoff)
+            self._trim_align(rel_tmp, 'alignment.seg.ali')
+            patch_status = self._gap_check(rel_tmp, 'trimmed_align.ali', gap_cutoff)
 
             if patch_status:
                 pdb_out, built = self._patch_model(rel_tmp, rel_base,
                                                    seq_name)
                 pdb_out = os.path.join(abs_tmp, os.path.basename(pdb_out))
             else:
-                pdb_out = ""
+                pdb_out = ''
 
         except Exception as e:
             raise Exception(f">> ERROR on autopatching the structure: {e}") from e
@@ -208,14 +219,13 @@ class Patcher():
 
         alignment_filename = f'{tmp_folder}{os.sep}alignment.seg'
 
-        if sys.platform == "win32":
-            my_cmd_a = f'type {pir_fname} {seq_fname} > {alignment_filename}'
-        else:
-            my_cmd_a = f'cat {pir_fname} {seq_fname} > {alignment_filename}'
+        with open(alignment_filename, 'w') as joined:
+            for part in (pir_fname, seq_fname):
+                with open(part) as source:
+                    joined.write(source.read())
 
         modeller_print_trap = io.StringIO()
         with redirect_stdout(modeller_print_trap):
-            os.system(my_cmd_a)
 
             self.env.io.atom_files_directory = [tmp_folder, '.', f'..{os.sep}atom_files']
             a = AutoModel(self.env,
@@ -227,7 +237,8 @@ class Patcher():
                         sequence = seq_name)
 
             # get an automatic alignment (alignment.seg.ali)
-            a.auto_align()
+            overhang = len(seq_name) if seq_name else 50
+            a.auto_align(overhang = overhang)
 
         if not self.block_bulk_modeller_output:
             print(modeller_print_trap.getvalue())
@@ -575,7 +586,8 @@ class Patcher():
         return pdb_out, built
 
 
-    def alignment_gaps(self, align_file):
+    @staticmethod
+    def alignment_gaps(align_file):
         '''
         Residues of the model that the template does not provide coordinates for. Only
         residues found here should be rebuilt, such that all possible experimental data
@@ -624,7 +636,8 @@ class Patcher():
         return ranges
 
 
-    def merge_heteroatoms(self, source, target):
+    @staticmethod
+    def merge_heteroatoms(source, target):
         '''
         Carry the heteroatom records of ``source`` into ``target``. Modeller will simply
         return only the chain that it modelled before the full complex is reassembled.
@@ -662,7 +675,8 @@ class Patcher():
         return len(het)
 
 
-    def analyze_protein(self, M):
+    @staticmethod
+    def analyze_protein(M):
         '''
         Take a biobox molecule instance, look for gaps in the sequence and return 3
         elements list: [number of gaps, number of missing residues, largest sequence gap].
@@ -745,7 +759,8 @@ class Patcher():
         return pairs
 
 
-    def superpose_onto(self, mobile, reference, out='', pairs=None):
+    @staticmethod
+    def superpose_onto(mobile, reference, out='', pairs=None):
         '''
         Rigidly move a patched chain back onto the coordinates it was built from.
 
@@ -829,7 +844,8 @@ class Patcher():
         return len(P), rmsd
 
 
-    def restore_template_columns(self, model, template, out='', pairs=None):
+    @staticmethod
+    def restore_template_columns(model, template, out='', pairs=None):
         '''
         Give every atom of a Modeller model the occupancy and B-factor of the template atom it
         was copied from, and mark the atoms Modeller built.
@@ -1160,7 +1176,8 @@ class Patcher():
         '''
 
 
-    def curate(self, pdb, fasta, outdir="result", gap=10, include_hetatm=False):
+    def curate(self, pdb, fasta, outdir="result", gap=10,
+               include_hetatm=False, chains_of_interest=None):
         '''
         Take pdb file, create specific temp folder for working in, call fragment to
         split into chains and get the gap counts, if gap counts are greater than max
@@ -1178,6 +1195,9 @@ class Patcher():
         :type gap: int
         :param include_hetatm: Toggleable option to allow hetatms to pass through biobox
         :type include_hetatm: bool
+        :param chains_of_interest: chains within the protein structure to curate. Default
+            is None to attempt patching on all.
+        :tpye chains_of_interest: list
         :returns: (path of the curated file, largest gap patched, geometry report). The
             report is what :func:`resdy.geometry.check_geometry` returns for the assembled
             structure, with the number of rebuilt residues added.
@@ -1198,10 +1218,13 @@ class Patcher():
         gaps_by_chain = {c: int(g[0]) for c, g in zip(chain_order, gap_count)}
 
         # if there is a gap in the sequence greater than a specified amount,
-        # raise an exception and don't patch with Modeller
-        largest = np.max(gap_count[:, 2])
-        if largest > gap:
-            raise Exception(f"large gap detected ({largest} residues)")
+        # raise an exception and don't patch with Modeller if chains_of_interest is not
+        # set or the chain is in chains_of_interest.
+        for chain, (_, _, largest) in zip(chain_order, gap_count):
+            if chains_of_interest is not None and chain not in chains_of_interest:
+                continue
+            if largest > gap:
+                raise Exception(f"large gap detected ({largest} residues) in chain {chain}")
 
         files = glob.glob(os.path.join(tmp_folder, "chain*fasta"))
         chains = []
@@ -1256,7 +1279,7 @@ class Patcher():
         self.reassemble(fouts, chains, outname, include_hetatm=False)
 
         if include_hetatm:
-            n_het = self.merge_heteroatoms(pdb, outname)
+            n_het = self.merge_heteroatoms(source=pdb, target=outname)
             if n_het:
                 print(f'>> {n_het} heteroatom records carried through to '
                     f'{os.path.basename(outname)}')
