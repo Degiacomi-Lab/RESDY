@@ -17,7 +17,7 @@ from contextlib import redirect_stdout
 import pandas as pd
 import numpy as np
 import biobox as bb
-from .helper import require_biobox, get_worker_lock, mp_hide_main_from_children, parallel_context, METADATA_COLUMNS
+from .helper import require_biobox, get_worker_lock, mp_hide_main_from_children, parallel_context
 from .features import *
 from .residues import residue_key, resolve_residue, PROTEIN_RESNAMES
 from .geometry import distance_to_other_chains, distance_to_modified, distance_to_nearest_termini
@@ -219,15 +219,7 @@ class Measure(object):
             self.activate_log = activate_log
             self.log_path = os.path.join(outdir, log_path)
 
-            self.logger = logging.getLogger('MeasureLog')
-            self.logger.setLevel(level = logging.DEBUG)
-
-            formatter = logging.Formatter('%(message)s') # as simple as possible
-            handler = logging.FileHandler(self.log_path, encoding = 'UTF-8')
-            handler.setLevel(logging.INFO)
-            handler.setFormatter(formatter)
-
-            self.logger.addHandler(handler)
+            self._ensure_logger()
 
         self.df_input = df_input
         if struc_dir == '' or struc_dir is None:
@@ -942,7 +934,12 @@ class Measure(object):
 
     def _ensure_logger(self):
         '''
-        Reattach the log file handler if the current process does not have it.
+        Make the measurement logger write to the log file of this object, through a single
+        handler.
+
+        The logger is shared by every Measure object of the process. The handlers of other
+        objects are therefore removed, and only one handler is kept for this file, so that
+        each frame is written once, to one log.
 
         A ``logging.Logger`` pickles as a lookup of its name, so a worker started by one of
         the non-forking methods (see :meth:`parallel_context`) receives the logger without
@@ -955,8 +952,18 @@ class Measure(object):
             return
 
         self.logger = logging.getLogger('MeasureLog')
-        if not self.logger.handlers:
-            self.logger.setLevel(level=logging.DEBUG)
+        self.logger.setLevel(level=logging.DEBUG)
+
+        wanted = os.path.abspath(self.log_path)
+        kept = None
+        for handler in list(self.logger.handlers):
+            if kept is None and getattr(handler, 'baseFilename', None) == wanted:
+                kept = handler
+            else:
+                self.logger.removeHandler(handler)
+                handler.close()
+
+        if kept is None:
             formatter = logging.Formatter('%(message)s')
             handler = logging.FileHandler(self.log_path, encoding='UTF-8')
             handler.setLevel(logging.INFO)
@@ -1316,31 +1323,25 @@ class Measure(object):
         return pd.concat(frames_df_list, ignore_index=True)
 
 
-    def recover_from_log(self, log_path='measure_log.txt',
-                         ignore_final_measurement=False):
+    def recover_from_log(self, log_path='measure_log.txt'):
         '''
-        Take the log file produced through running measure_dataframe() and convert this to a csv
+        Read the measurements written to the log file by a measurement run.
 
         .. rubric:: Method
 
-        - Read in the log file (measure_log.txt)
-        - Work out the columns from the header
-        - If the headers can't be worked out, ask for input to match up columns
-        - Read in data
+        - The log holds one frame for each structure file measured, written as JSON lines and
+          closed by a line of dashes.
+        - What follows the last line of dashes is left out: it is empty, or it is a frame
+          that was being written when the run stopped.
+        - The lines of all the frames are read, whatever their columns, and the rows of each
+          residue are brought together (:meth:`_assemble`).
         - Sets self.df to be the data output recovered from the log file.
 
         :param log_path: the file name for the log file to convert
         :type log_path: str
-        :param ignore_final_measurement: Option to ignore the final measurements dataframe
-            that has been written to the log file. Default is to include everything (set to
-            False). This is useful if a run has crashed and you want to extract data from
-            only runs that have definitely run correctly (as is the behaviour within restarting
-            measurements).
-        :type ignore_final_measurement: bool
         :returns: Dataframe containing all the measurements that were in the given log file
         :rtype: pandas.DataFrame
         '''
-        log_to_df = pd.DataFrame()
         log_path = os.path.join(self.outdir, log_path)
         print(f'>> Recovering measured data from file: {log_path}')
         print('WARNING: could take up to a few minutes depending on '
@@ -1349,65 +1350,51 @@ class Measure(object):
         with open(log_path) as inf:
             log_text = inf.read()
 
-        def _parse_meas_chunk(meas_chunk):
-            '''Extra parsing elements to allow for dumped dataframes logged over multilines.'''
-            meas_blocks = re.split(r'\n\s*\n', meas_chunk.strip('\n'))
-            meas_parts = []
-            for block in meas_blocks:
-                block = re.sub(r'\s*\\$', '', block, flags=re.MULTILINE)
-                meas_parts.append(pd.read_csv(io.StringIO(block), sep=r'\s+'))
-            return pd.concat(meas_parts, axis=1)
-
-        frames = []
-        log_df_parts = []
         chunks = re.split(r'^-{10,}\s*$', log_text, flags=re.MULTILINE)
+        whole_frames = chunks[:-1]
 
-        if ignore_final_measurement:
-            chunks = chunks[:-1]
-
-        working_cols = None
-        working_metadata_cols = None
-        for meas_chunk in chunks:
-            meas_chunk = meas_chunk.split('\n')
-
-            m_c_records = []
-            for line in meas_chunk:
+        records = []
+        for chunk in whole_frames:
+            for line in chunk.splitlines():
+                line = line.strip()
+                if not line.startswith('{'):
+                    continue
                 try:
-                    m_c_records.append(json.loads(line))
+                    records.append(json.loads(line))
                 except json.JSONDecodeError:
                     # skip partial/corrupt line
                     continue
-            df_meas_chunk = pd.DataFrame(m_c_records)
 
-            if working_cols is None:
-                working_cols = df_meas_chunk.columns
-                frames.append(df_meas_chunk)
-            elif set(working_cols) != set(df_meas_chunk.columns):
-                working_cols = df_meas_chunk.columns
-                log_df_parts.append(pd.concat(frames, ignore_index=True))
-                frames = []
-            else:
-                frames.append(df_meas_chunk)
-
-            if working_metadata_cols is None:
-                working_metadata_cols = [c for c in df_meas_chunk.columns if c in METADATA_COLUMNS]
-
-        if frames:
-            log_df_parts.append(pd.concat(frames, ignore_index=True))
-
-        log_to_df = log_df_parts[0]
-        log_to_df['Resid'] = log_to_df['Resid'].astype(int)
-
-        if len(log_df_parts) > 1:
-            for part in log_df_parts[1:]:
-                part['Resid'] = part['Resid'].astype(int)
-                log_to_df = log_to_df.merge(part, on=working_metadata_cols, how='left')
-
-        self.df = log_to_df
+        self.df = self._assemble(pd.DataFrame(records))
         print('>> Data recovered from log file')
-        print(f'>> Number of measurements read: {len(log_to_df)}')
-        log_to_df.to_csv('test.csv')
-        return log_to_df
+        print(f'>> Number of measurements read: {len(self.df)}')
+        return self.df
+
+
+    def _assemble(self, table):
+        '''
+        Bring the rows of each residue together. The values of a residue can be in several
+        rows: a parallel run writes its CPU features in one frame of the log and its GPU
+        features in another, and a restarted run writes a frame again. The first value that
+        is not missing is kept for each column.
+
+        :param table: rows of measurements.
+        :type table: pandas.DataFrame
+        :returns: one row per residue, with the columns in their original order.
+        :rtype: pandas.DataFrame
+        '''
+        if table.empty:
+            return table
+
+        key = []
+        for column in ['PDB_Code', 'Chain', 'Resid', 'Modified', 'Anchor']:
+            if column in table.columns:
+                key.append(column)
+
+        table['Resid'] = table['Resid'].astype(int)
+        grouped = table.groupby(key, sort=False, dropna=False)
+        assembled = grouped.first().reset_index()
+        return assembled[list(table.columns)]
 
 
     def restart_measure(self, log_path='measure_log.txt'):

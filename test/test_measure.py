@@ -1,9 +1,12 @@
 import unittest
 import os
+import re
 import sys
 import shutil
+import logging
 import tempfile
 import importlib
+import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(sys.path[0]), "src"))
@@ -333,17 +336,99 @@ class Test_Measure(unittest.TestCase):
         M.restart_measure_data()
 
     def test_recovery(self):
+        '''
+        The log shipped with the demo, read back, gives the table that the same run saved
+        (demo/measures.csv). That log holds the frames of the CPU features first and then
+        those of aev, so the two frames of each file have to end up in one row per residue.
+        '''
         print('-> Test recovering data')
         M = RD.Measure(df_input=self.df_prot,
                         outdir=self.outdir,
                         features_dict={'das': {}},
                         parallel=True,
                         include_modified=False)
-        df_recover = M.recover_from_log('measure_log.txt')
-        self.assertTrue(len(set(list(df_recover['Uniprot_Entry']))), 5)
+        key = ['PDB_Code', 'Chain', 'Resid']
+        recovered = M.recover_from_log('measure_log.txt')
+        recovered = recovered.sort_values(key).reset_index(drop=True)
+        saved = pd.read_csv(os.path.join('demo', 'measures.csv'))
+        saved = saved.sort_values(key).reset_index(drop=True)
 
-        df_recover = M.recover_from_log('measure_log.txt', ignore_final_measurement=True)
-        self.assertTrue(len(set(list(df_recover['Uniprot_Entry']))), 4)
+        self.assertEqual(len(recovered), len(saved))
+        self.assertEqual(recovered[key].values.tolist(), saved[key].values.tolist())
+        self.assertEqual(len(set(recovered['Uniprot_Entry'])), 5)
+
+        doubled_columns = [c for c in recovered.columns if c.endswith(('_x', '_y'))]
+        self.assertEqual(doubled_columns, [])
+
+        # the log keeps 10 decimals, hence the tolerance
+        for feature in ['sasa', 'propka', 'das', 'depth', 'rmsf']:
+            np.testing.assert_allclose(recovered[feature].to_numpy(float),
+                                       saved[feature].to_numpy(float),
+                                       rtol=1e-9, atol=1e-9, equal_nan=True)
+        self.assertTrue((recovered['aev'] == saved['aev']).all())
+
+    def test_recovery_leaves_out_an_unfinished_frame(self):
+        '''A frame that was being written when the run stopped is not read.'''
+        log_path = os.path.join(self.outdir, 'measure_log.txt')
+        with open(log_path) as handle:
+            text = handle.read()
+        # frame, line of dashes, frame, line of dashes, ...
+        pieces = re.split(r'(^-{10,}\s*$)', text, flags=re.MULTILINE)
+        two_whole_frames = ''.join(pieces[:4])
+        half_of_the_third = pieces[4][: len(pieces[4]) // 2]
+        with open(log_path, 'w') as handle:
+            handle.write(two_whole_frames + half_of_the_third)
+
+        rows_in_two_frames = 0
+        for line in two_whole_frames.splitlines():
+            if line.startswith('{'):
+                rows_in_two_frames += 1
+
+        M = RD.Measure(df_input=self.df_prot,
+                        outdir=self.outdir,
+                        features_dict={'das': {}},
+                        include_modified=False)
+        recovered = M.recover_from_log('measure_log.txt')
+        self.assertEqual(len(recovered), rows_in_two_frames)
+        self.assertEqual(len(set(recovered['PDB_Code'])), 2)
+
+    def test_each_frame_is_logged_once_and_to_one_log(self):
+        '''
+        Several Measure objects in one process share the logger. Each writes its frames
+        once, to its own log file.
+        '''
+        frame = pd.DataFrame({'PDB_Code': ['XXXX'], 'Chain': ['A'], 'Resid': [1], 'sasa': [1.5]})
+        other_outdir = tempfile.mkdtemp(prefix='resdy_test_')
+        try:
+            first = RD.Measure(df_input=self.df_prot[:1], outdir=self.outdir,
+                               features_dict={'sasa': {}}, activate_log=True,
+                               log_path='log_a.txt', include_modified=False)
+            # a second object on the same log, and a third on another one
+            second = RD.Measure(df_input=self.df_prot[:1], outdir=self.outdir,
+                                features_dict={'sasa': {}}, activate_log=True,
+                                log_path='log_a.txt', include_modified=False)
+            third = RD.Measure(df_input=self.df_prot[:1], outdir=other_outdir,
+                               features_dict={'sasa': {}}, activate_log=True,
+                               log_path='log_b.txt', include_modified=False)
+
+            second._log_frame(frame)
+            third._log_frame(frame)
+            first._log_frame(frame)
+
+            def frames_in(path):
+                with open(path) as handle:
+                    return len(re.findall(r'^-{10,}\s*$', handle.read(), flags=re.MULTILINE))
+
+            self.assertEqual(frames_in(os.path.join(self.outdir, 'log_a.txt')), 2)
+            self.assertEqual(frames_in(os.path.join(other_outdir, 'log_b.txt')), 1)
+            self.assertEqual(len(logging.getLogger('MeasureLog').handlers), 1)
+        finally:
+            # close the log files, so that the folders can be deleted
+            logger = logging.getLogger('MeasureLog')
+            for handler in list(logger.handlers):
+                logger.removeHandler(handler)
+                handler.close()
+            shutil.rmtree(other_outdir, ignore_errors=True)
 
     def test_min_dist_other_chain(self):
         # metadata column: NaN for one chain, a distance otherwise, no row without an anchor
