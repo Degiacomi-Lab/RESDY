@@ -690,6 +690,91 @@ class Test_Measure(unittest.TestCase):
         self.assertTrue(M._file_is_done(('P1', 'both')))
         self.assertFalse(M._file_is_done(('P1', 'cpu_only')))
 
+    def test_pdbonly_series_and_parallel_give_the_same_table(self):
+        '''
+        In PDB_only mode a file that several input rows name is measured once, and a series
+        and a parallel run give the same table.
+        '''
+        print('-> Test PDB_only, series against parallel')
+        # the first row names the four files of 1A6M, the two others name two of them again
+        df = pd.DataFrame({'PDB_Code': ['1A6M', '1A6M-alt1A.pdb', '1A6M-alt1A_relaxed.pdb']})
+        key = ['PDB_Code', 'Chain', 'Resid']
+        tables = []
+        try:
+            for parallel in (False, True):
+                M = RD.Measure(df_input=df.copy(), outdir=self.outdir,
+                               features_dict={'sasa': {}, 'seqcharge': {}},
+                               parallel=parallel, activate_log=True, include_modified=False)
+                M.measure_data()
+                self.assertEqual(len(set(M.df['PDB_Code'])), 4)
+                self.assertEqual(self._frames_in_log(), 4)
+                self.assertFalse(M.df.duplicated(subset=key).any())
+                self.assertNotIn('Uniprot_Entry', M.df.columns)
+                tables.append(M.df.sort_values(key).reset_index(drop=True))
+        finally:
+            self._close_log()
+        pd.testing.assert_frame_equal(tables[0], tables[1])
+
+    def test_pdbonly_unmeasured_structures_and_restart(self):
+        '''
+        In PDB_only mode too, a structure over its time limit, a file that cannot be read
+        and a feature that raises are listed while the other structures are measured, and
+        a restart measures the failed structures again only with retry_failed=True.
+        '''
+        print('-> Test PDB_only, table of unmeasured structures and restart')
+        df = pd.DataFrame({'PDB_Code': ['1A6M', '13LD']})
+        curated = os.path.join(self.outdir, 'curated')
+        bad_file = os.path.join(curated, '1A6M-altBAD.pdb')
+        with open(bad_file, 'w') as handle:
+            handle.write('this is not a structure\n')
+
+        def new_measure():
+            M = RD.Measure(df_input=df.copy(), outdir=self.outdir, features_dict={'sasa': {}},
+                           parallel=True, parallel_timeout=30, activate_log=True,
+                           include_modified=False)
+            fake_features.add_to(M)
+            return M
+
+        try:
+            os.environ['RESDY_FAKE_FEATURE'] = json.dumps({'1A6M-alt1A': 'sleep',
+                                                           '1A6M-alt1B': 'raise'})
+            try:
+                M = new_measure()
+                M.measure_data()
+            finally:
+                del os.environ['RESDY_FAKE_FEATURE']
+
+            table = self._unmeasured()
+            rows = {(r['Uniprot_Entry'], r['PDB_Code'], r['Feature']): r['Reason']
+                    for _, r in table.iterrows()}
+            self.assertEqual(len(table), 3)
+            self.assertEqual(rows[('', '1A6M-alt1A', '(all)')], 'time limit of 30 s reached')
+            self.assertTrue(rows[('', '1A6M-altBAD', '(all)')]
+                            .startswith('file could not be read'))
+            self.assertIn('ValueError', rows[('', '1A6M-alt1B', 'fakefeat')])
+            # eight files of the two entries, one of them over its time limit
+            self.assertEqual(len(set(M.df['PDB_Code'])), 7)
+            self.assertEqual(self._frames_in_log(), 7)
+
+            # the file can now be read and the fake feature no longer fails
+            shutil.copyfile(os.path.join(curated, '1A6M-alt1B.pdb'), bad_file)
+
+            M = new_measure()
+            M.restart_measure_data()
+            self.assertEqual(self._frames_in_log(), 7)
+            pd.testing.assert_frame_equal(self._unmeasured(), table)
+
+            M = new_measure()
+            M.restart_measure_data(retry_failed=True)
+            self.assertEqual(self._frames_in_log(), 9)
+            self.assertEqual(len(set(M.df['PDB_Code'])), 9)
+            self.assertEqual(list(self._unmeasured()['Feature']), ['fakefeat'])
+            of_file = M.df[M.df['PDB_Code'] == '1A6M-alt1B']
+            self.assertTrue(of_file['fakefeat'].isna().all())
+            self.assertTrue(of_file['sasa'].notna().all())
+        finally:
+            self._close_log()
+
     def test_min_dist_other_chain(self):
         # metadata column: NaN for one chain, a distance otherwise, no row without an anchor
         print('-> Testing Min_Dist_Other_Chain')

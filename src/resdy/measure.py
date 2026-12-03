@@ -10,14 +10,13 @@ import time
 import inspect
 import json
 from datetime import date
-from functools import partial
 import multiprocessing as mp
 from multiprocessing import cpu_count
 from contextlib import redirect_stdout
 import pandas as pd
 import numpy as np
 import biobox as bb
-from .helper import (require_biobox, get_worker_lock, mp_hide_main_from_children,
+from .helper import (require_biobox, mp_hide_main_from_children,
                      parallel_context, run_with_timeout)
 from .features import *
 from .residues import residue_key, resolve_residue, PROTEIN_RESNAMES
@@ -192,10 +191,8 @@ class Measure(object):
         :param parallel_timeout: Seconds one structure file may take in a parallel worker.
             A worker that reaches the limit is stopped, the structure is listed in the table
             of unmeasured structures (UNMEASURED_FILE in the output directory), and the run
-            goes on with the other structures. In PDB_only mode the limit is on the wait for
-            the next result, and reaching it stops the run with a RuntimeError. Raise it for
-            features that are slow per structure, or set it to None for no limit. Ignored
-            when not running in parallel.
+            goes on with the other structures. Raise it for features that are slow per
+            structure, or set it to None for no limit. Ignored when not running in parallel.
         :type parallel_timeout: int, float, None
         :param big_protein_mode: Toggleable option to help machines cope with measuring features
             for many large proteins at the same time which would all need to be loaded into memory.
@@ -273,10 +270,6 @@ class Measure(object):
         self._setup_measures(self.features_dict.copy())
         pd.set_option("display.max_columns", None)
         pd.reset_option('display.max_rows')
-
-        # for restarting
-        self.current_index = 0
-        self.pdb_only_files_to_ignore = []
 
         # for parallel measurements
         self.parallel = parallel
@@ -925,7 +918,7 @@ class Measure(object):
                     self.restart_measure(retry_failed=retry_failed)
                 case (True, True) | (True, False):
                     # PDB only and parallel or series
-                    self.restart_measure_pdb_only()
+                    self.restart_measure_pdb_only(retry_failed=retry_failed)
 
             self._report_unmeasured()
 
@@ -979,12 +972,8 @@ class Measure(object):
         objects are therefore removed, and only one handler is kept for this file, so that
         each frame is written once, to one log.
 
-        A ``logging.Logger`` pickles as a lookup of its name, so a worker started by one of
-        the non-forking methods (see :meth:`parallel_context`) receives the logger without
-        the handler that was added to it in the parent, and anything it logs would go nowhere.
-        The handler is therefore recreated on first use inside the worker. Records stay
-        serialised by the lock that is held around the logging calls, so the processes do not
-        interleave their writes to the file.
+        Only the main process writes to the log: the workers of a parallel run return their
+        tables, and :meth:`_record_result` logs them.
         '''
         if not self.activate_log:
             return
@@ -1070,6 +1059,16 @@ class Measure(object):
                   'call measure_PDB_only() directly instead.')
             return 'Call PDB_only method instead'
 
+        return self._measure_passes()
+
+
+    def _measure_passes(self):
+        '''
+        Measure the structure files of the input table, pass by pass, and assemble the
+        table of measurements in ``self.df``. :meth:`measure_dataframe` and
+        :meth:`measure_PDB_only` both run this: they differ in the tasks
+        (:meth:`_file_tasks`) and in the columns that describe a structure.
+        '''
         files = glob.glob(os.path.join(self.folder, "*pdb"))
         files = [file for file in files if 'pkaani' not in file]
         self.files_to_analyse = files
@@ -1078,7 +1077,10 @@ class Measure(object):
         tasks = self._file_tasks()
         print(f'Total number of structures to analyse: {len(tasks)}')
 
-        base_cols = ['Uniprot_Entry', 'PDB_Code', 'Method', 'Resolution', 'Chain', 'Resid']
+        if self.PDB_only:
+            base_cols = ['PDB_Code', 'Chain', 'Resid']
+        else:
+            base_cols = ['Uniprot_Entry', 'PDB_Code', 'Method', 'Resolution', 'Chain', 'Resid']
         gpu_measurements = [a for a in self.measures if a[0] in GPU_FEATURES]
         cpu_measurements = [a for a in self.measures if a[0] not in GPU_FEATURES]
         all_measurements = cpu_measurements + gpu_measurements
@@ -1108,7 +1110,7 @@ class Measure(object):
                 if not self._skip_file(self._task_key(task)):
                     todo.append(task)
 
-            if in_parallel and self.big_protein_mode:
+            if in_parallel and self.big_protein_mode and not self.PDB_only:
                 # large structures are measured one at a time, after the others
                 small_tasks = []
                 big_tasks = []
@@ -1159,10 +1161,30 @@ class Measure(object):
         '''
         List the structure files to measure, one task per curated file of each input row.
 
+        In PDB_only mode the input table only names structures: the UniProt code of a task
+        is then an empty string, its method, resolution and chains are None, and every
+        chain of the file is measured. A file that several input rows name is one task.
+
         :returns: tasks of the form (uniprot_code, pdb_code, method, resolution, chains, path).
         :rtype: list
         '''
         tasks = []
+
+        if self.PDB_only:
+            listed = set()
+            for _, r in self.df_input.iterrows():
+                pdb_code = str(r['PDB_Code'])
+                for f in self.files_to_analyse:
+                    if f in listed:
+                        continue
+                    if not self._check_struc_name(pdb_code, f):
+                        continue
+                    if not self._relaxed_choice_allows(f):
+                        continue
+                    listed.add(f)
+                    tasks.append(('', pdb_code, None, None, None, f))
+            return tasks
+
         for _, r in self.df_input.iterrows():
             pdb_code = r["PDB_Code"]
             chains = r["Chains"]
@@ -1195,6 +1217,14 @@ class Measure(object):
         if '_cleaned.pdb' in f:
             return False
 
+        return self._relaxed_choice_allows(f)
+
+
+    def _relaxed_choice_allows(self, f):
+        '''
+        True when the settings ``only_relaxed`` and ``require_relaxed`` let the curated
+        file ``f`` be measured.
+        '''
         if self.only_relaxed:
             relaxed_name = f'{os.path.splitext(os.path.basename(f))[0]}_relaxed.pdb'
             if '_relaxed' not in f and os.path.exists(os.path.join(self.folder, relaxed_name)):
@@ -1462,7 +1492,8 @@ class Measure(object):
         writes it in the main process.
 
         :param task: (uniprot_code, pdb_code, method, resolution, chains, path), as
-            :meth:`_file_tasks` returns it.
+            :meth:`_file_tasks` returns it. In PDB_only mode the table has no column for
+            the UniProt code, the method and the resolution, and all chains are measured.
         :returns: the table of the file, the messages for the terminal, and a list of
             (feature, reason) pairs for what could not be measured.
         :rtype: tuple
@@ -1474,9 +1505,13 @@ class Measure(object):
         tstart = time.time()
         messages.append(f"\n> File: {f}")
 
-        columns = ['Uniprot_Entry', 'PDB_Code', 'Method', 'Resolution', 'Chain',
-                   'Resid', 'Source', 'Min_Dist_Other_Chain', 'Dist_To_Modelled',
-                   'Dist_To_Nearest_Terminus', 'In_Modelled_Region']
+        if self.PDB_only:
+            columns = ['PDB_Code', 'Chain', 'Resid', 'Source', 'Min_Dist_Other_Chain',
+                       'Dist_To_Modelled', 'Dist_To_Nearest_Terminus', 'In_Modelled_Region']
+        else:
+            columns = ['Uniprot_Entry', 'PDB_Code', 'Method', 'Resolution', 'Chain',
+                       'Resid', 'Source', 'Min_Dist_Other_Chain', 'Dist_To_Modelled',
+                       'Dist_To_Nearest_Terminus', 'In_Modelled_Region']
         if self.include_mod:
             columns.append('Modified')
         records = []
@@ -1511,7 +1546,7 @@ class Measure(object):
 
         for i in idxs:
             #save only resid entries from chain of interest
-            if M.data["chain"].values[i] not in chains:
+            if chains is not None and M.data["chain"].values[i] not in chains:
                 continue
             if reported is not None and M.data["chain"].values[i] not in reported:
                 continue
@@ -1529,6 +1564,10 @@ class Measure(object):
                     'Resid': M.data['resid'].values[i],
                     'Source': self._source_of(f),
                     'Min_Dist_Other_Chain': other_chain[key]}
+            if self.PDB_only:
+                del data['Uniprot_Entry']
+                del data['Method']
+                del data['Resolution']
 
             data = data | dist_metadata[key]
 
@@ -1710,6 +1749,22 @@ class Measure(object):
         if self.PDB_only:
             return 'restart_measure() function not callable when using PDB_only'
 
+        self._read_earlier_run(log_path, retry_failed)
+        self.measure_dataframe()
+
+
+    def _read_earlier_run(self, log_path, retry_failed):
+        '''
+        Read what a restart needs from the run it continues: the measurements and the files
+        done from the log, and the structures not to measure again from the table of
+        unmeasured structures.
+
+        :param log_path: the file name of the log, inside the output directory.
+        :type log_path: str
+        :param retry_failed: True to measure again the structures listed as having no
+            measurements at all. Their rows are removed from the table.
+        :type retry_failed: bool
+        '''
         print('>> Restarting measurements')
         self.recover_from_log(log_path=log_path)
         self._drop_unfinished_frame(log_path=log_path)
@@ -1721,7 +1776,6 @@ class Measure(object):
 
         print(f'>> Continuing measurements. {len(self.features_logged)} structure file(s) '
               f'found in the log.')
-        self.measure_dataframe()
 
 
     def _combine_dataframes(self, target, to_merge, col_name):
@@ -1787,365 +1841,43 @@ class Measure(object):
 
     def measure_PDB_only(self):
         '''
-        Function to measure specified features for a set of pdb files. Takes a list of pdb files,
-        finds associated curated structures and runs the required measurement functions. Results are
-        saved to memory and a log file produced at the same time if required. Timing is kept to
-        update the predicted time remaining as it goes along. M.save_state() can be used to save
-        the data to a csv.
+        Measure the requested features on the curated structure files that the input table
+        names, with no reference to UniProt. The results are kept in ``self.df``
+        (``save_state()`` writes them to a csv), and each file measured is written to the
+        log as it finishes.
+
+        The method is that of :meth:`measure_dataframe`: one task per structure file, a
+        time limit per file in a parallel run, and a table of unmeasured structures. Every
+        chain of a file is measured.
         '''
         if not self.PDB_only:
             print('Called measure_PDB_only() when running not on PDB_only. Call '
                   'measure_dataframe() instead or change to run PDB_only.')
             return 'You have called the wrong method for measuring data, call the general measures function instead'
 
-        files = glob.glob(os.path.join(self.folder, "*pdb"))
-        files = [file for file in files if 'pkaani' not in file]
-        self.files_to_analyse = files
-
         self.df_input = self.df_input.drop_duplicates()
-        if 'completed' not in self.df_input.columns:
-            self.df_input['completed'] = False
-
-        with get_worker_lock(self.parallel, parallel_context()) as lock:
-            items = []
-            for _, r in self.df_input.iterrows():
-
-                if r['completed']:
-                    continue
-
-                pdb_code = str(r['PDB_Code'])
-                items.append(pdb_code)
-
-            if not items:
-                print('>> Nothing to measure: every structure in the input is already marked as' \
-                        'completed.')
-                return
-
-            base_cols = ['PDB_Code', 'Chain', 'Resid']
-            df_parallel = pd.DataFrame()
-
-            gpu_feats = ['aev', 'evolution', 'legolas']
-            gpu_measurements = [a for a in self.measures if a[0] in gpu_feats]
-            cpu_measurements = [a for a in self.measures if a[0] not in gpu_feats]
-
-            self.measures = cpu_measurements
-            if cpu_measurements:
-                if self.parallel:
-                    ctx = parallel_context()
-                    results = []
-
-                    with ctx.Pool(self.n_cores_to_use, maxtasksperchild=20) as pool:
-                        iterator = pool.imap(partial(self._measure_file_pdbonly, lock),
-                                                items, chunksize=1)
-                        while True:
-                            try:
-                                results.append(iterator.next(timeout=self.parallel_timeout))
-                            except StopIteration:
-                                break
-                            except mp.TimeoutError:
-                                pool.terminate()
-                                raise RuntimeError(
-                                    f'A parallel measuring worker produced no result for '
-                                    f'{self.parallel_timeout} s after {len(results)} of '
-                                    f'{len(items)} structures, so it is treated as stalled and '
-                                    f'the run was stopped. Either raise parallel_timeout if the '
-                                    f'features requested are simply slow on these structures, or '
-                                    f'set parallel=False to measure in series.') from None
-
-                    df_parallel = pd.concat(results, ignore_index=True)
-                else:
-                    df_parallel = pd.concat([self._measure_file_pdbonly(lock, pdb_code)
-                                             for pdb_code in items],
-                                            ignore_index=True)
-
-            self.measures = gpu_measurements
-            if gpu_measurements:
-                df_gpu = pd.concat([self._measure_file_pdbonly(lock, d) for d in items],
-                                ignore_index=True)
-
-                if df_parallel.empty:
-                    df_parallel = df_gpu
-                else:
-                    df_gpu = df_gpu.drop(columns=[a for a in df_gpu.columns if a in
-                                                  df_parallel.columns and a not in base_cols])
-                    df_parallel = df_parallel.merge(df_gpu, how='left',
-                                                    on=[a for a in base_cols if a in df_gpu.columns])
-
-            if not cpu_measurements and not gpu_measurements:
-                print('>> No measurements are registered, nothing to calculate')
-                return pd.DataFrame(columns=base_cols)
-
-            self.measures = cpu_measurements + gpu_measurements
-
-            frames = [f for f in (self.df, df_parallel) if not f.empty]
-            if frames:
-                self.df = pd.concat(frames, ignore_index=True).reset_index(drop=True)
-
-        try:
-            key_cols = ['PDB_Code', 'Chain', 'Resid']
-            for opt_col in ['Modified', 'Anchor']:
-                if opt_col in self.df.columns:
-                    key_cols.append(opt_col)
-            self.df.drop_duplicates(subset=key_cols, keep='first',
-                                    inplace=True, ignore_index=True)
-            print('\n>> Removed duplicates from measurement dataframe.')
-        except Exception as e_du:
-            print(f'\n>> Failed to remove duplicates from measurement dataframe: {str(e_du)}')
-            if self.report_errors:
-                self._report_error_to_file('Failed to remove duplicates from measurement dataframe',
-                                           'parallel measures', str(e_du))
+        return self._measure_passes()
 
 
-    def _measure_file_pdbonly(self, lock, pdb_code):
+    def restart_measure_pdb_only(self, log_path='measure_log.txt', retry_failed=False):
         '''
-        Take a file and calculate the required measurements for this. Return the dataframe of the
-        calculations to the overall self.df. This is the worked for measure_PDB_only.
-
-        :param file_details: list of details for the file that has been selected to be calculated,
-            taking the form of [pdb_code]
-        :type file_details: list
-        :param lock: lock used to stop processes writing to output files and dataframes at the same
-            time
-        :type lock: multiprocessing manager lock
-        '''
-        pdb_code = str(pdb_code)
-        file_df_list = []
-        for f in self.files_to_analyse:
-            if not self._check_struc_name(pdb_code, f):
-                continue
-
-            if self.only_relaxed:
-                f_stem = os.path.splitext(os.path.basename(f))[0]
-                if ('_relaxed' not in f and
-                    os.path.exists(os.path.join(self.folder, f'{f_stem}_relaxed.pdb'))):
-                    continue
-
-            if self.require_relaxed and '_relaxed' not in f:
-                continue
-
-            if f in self.pdb_only_files_to_ignore:
-                continue
-
-            terminal_out_statements = []
-            tstart = time.time()
-            terminal_out_statements.append(f"\n> File: {f}")
-
-            columns = ['PDB_Code', 'Chain', 'Resid', 'Source', 'Min_Dist_Other_Chain',
-                       'Dist_To_Modelled', 'Dist_To_Nearest_Terminus', 'In_Modelled_Region']
-
-            if self.include_mod:
-                columns.append('Modified')
-            records = []
-
-            try:
-                M = bb.Molecule()
-                M.import_pdb(f, include_hetatm=True)
-            except Exception as e_bb:
-                terminal_out_statements.append(f'Failed to create biobox molecule for file '
-                                               f'{f} with error: {str(e_bb)}')
-                if self.report_errors:
-                    self._report_error_to_file(f'Failed to create bb molecule for file: {f}',
-                                               'measure pdb only', str(e_bb))
-                self.wrong_pdb_file.append(f)
-                continue
-
-            resnames_to_explore = list(self.aa_properties['non_modified_codes'])
-            if self.include_mod:
-                resnames_to_explore += list(self.aa_properties['modified_codes'])
-            _, idxs = M.atomselect("*",  resnames_to_explore,
-                                   ['CA'], get_index=True, use_resname=True)
-
-            anchor_names = self.aa_properties['atom_select_names_nonmod']
-            multi_anchors = len(anchor_names) > 1
-            if multi_anchors:
-                columns.append('Anchor')
-
-            other_chain = self._other_chain_distances(M)
-            dist_metadata = self._dist_to_mods(M)
-            # copies made by the assembly operators are environment only
-            reported = measured_chains(f)
-            no_anchor = 0
-            for i in idxs:
-                if reported is not None and M.data["chain"].values[i] not in reported:
-                    continue
-                key = (M.data['chain'].values[i], int(M.data['resid'].values[i]))
-                if key not in other_chain:
-                    no_anchor += 1
-                    continue
-
-                data = ({'PDB_Code': os.path.splitext(os.path.basename(f))[0],
-                    'Chain': M.data['chain'].values[i],
-                    'Resid': M.data['resid'].values[i],
-                    'Source': self._source_of(f),
-                    'Min_Dist_Other_Chain': other_chain[key]})
-
-                data = data | dist_metadata[key]
-
-                if self.include_mod:
-                    data['Modified'] = (M.data['resname'].values[i]
-                                        in self.aa_properties['modified_codes'])
-
-                if multi_anchors:
-                    for anch in anchor_names:
-                        record = dict(data)
-                        record['Anchor'] = anch
-                        records.append(record)
-                else:
-                    records.append(data)
-
-            df_currentfile = pd.DataFrame.from_records(records, columns=columns)
-            terminal_out_statements.append(f">> {len(df_currentfile)} residues of interest found")
-            if no_anchor:
-                terminal_out_statements.append(f">> {no_anchor} residue(s) of interest left out: "
-                                               f"anchor atom missing, cannot be featurised")
-
-            for meas in self.measures:
-                terminal_out_statements.append(f">> evaluating {meas[0]}...")
-                try:
-                    out_print_trap = io.StringIO()
-                    with redirect_stdout(out_print_trap):
-                        result = self._run_feature(meas[1], f, M)
-                    terminal_out_statements.append(out_print_trap.getvalue())
-                    df_currentfile = self._combine_dataframes(df_currentfile, result, meas[0])
-
-                except Exception as e_m:
-                    if self.report_errors:
-                        self._report_error_to_file('Meas feat error',
-                                                   f'measure file parallel; feature {meas[0]}',
-                                                   str(e_m))
-                    terminal_out_statements.append(f"ERROR: {str(e_m)}")
-                    continue
-
-            processing_time = round((time.time()-tstart), 2)
-            terminal_out_statements.append(f">> file processed in {processing_time} sec.")
-
-            with lock:
-                for statement in terminal_out_statements:
-                    print(statement)
-
-                if self.activate_log and not df_currentfile.empty:
-                    try:
-                        self._log_frame(df_currentfile)
-                    except Exception as e_log:
-                        if self.report_errors:
-                            self._report_error_to_file('logging error',
-                                                        'measure pdb only',
-                                                        str(e_log))
-                        print(f'Error in logging measurement: {str(e_log)}')
-
-            if not df_currentfile.empty:
-                file_df_list.append(df_currentfile)
-
-        if not file_df_list:
-            return pd.DataFrame(columns=['PDB_Code', 'Chain', 'Resid', 'Source',
-                                         'Min_Dist_Other_Chain', 'Dist_To_Modelled',
-                                         'Dist_To_Nearest_Terminus', 'In_Modelled_Region'])
-
-        return pd.concat(file_df_list, ignore_index=True)
-
-
-    def restart_measure_pdb_only(self, log_path='measure_log.txt'):
-        '''
-        A function to restart the measurements calculations for the PDB only function. Useful if the
-        initial run of the measurements crashes or gets stuck. Works out how far along the
-        simulation was by running an analysis of the measures log file.
-
-        .. rubric:: Method
-
-        - Read over the measures log file and collate a list of files that have been analysed.
-        - Remove the final value from the list as this may not have been done properly.
-        - Remove completed files from files to do.
-        - Restart measure_dataframe() with the new list.
+        Continue a PDB_only measurement that stopped before its end, as
+        :meth:`restart_measure` does for the standard one.
 
         :param log_path: The name of the measures log file By default takes the name
             'measure_log.txt'
         :type log_path: str
+        :param retry_failed: True to measure again the structures listed in the table of
+            unmeasured structures as having no measurements at all (time limit reached,
+            worker ended, file not readable). By default they are left as they are.
+        :type retry_failed: bool
         '''
 
         if not self.PDB_only:
             print('>> restart_measure_pdb_only() function not callable when not running PDB only')
             return 'restart_measure_pdb_only() function not callable when not running PDB only'
 
-        print('>> Preparing to restart measurements on PDB only')
-        # 1. Analyse the measures log file to create a list of files that were analysed
-        tmp_log_path = os.path.join(self.outdir, f'{os.path.splitext(log_path)[0]}_tmp.txt')
-        log_path = os.path.join(self.outdir, log_path)
-        print(f'>> Finding measured proteins from log file: {log_path}')
-        proteins_completed = []
-        with open(log_path, "rb") as f:
-            num_lines = sum(1 for _ in f)
-
-        if num_lines == 0:
-            print('>> No previous measures data is found in the specified log file. Make sure '
-                  'the log file stated is correct or run measure_pdb_only() from start.')
-            return
-
-        curr_line = 0
-        final_prot_start_line = None
-        last_reported = 0
-        with open(file=log_path, mode='r') as lpf:
-            for line in lpf:
-                curr_line += 1
-                if line[0].isalpha() or line[0] in [' ', '-']:
-                    continue
-                parts = line.split()
-                protein_code = parts[1].split('/')[-1]
-                proteins_completed.append(protein_code)
-                final_prot_start_line = curr_line
-                percent_prog = round((curr_line/num_lines)*100, 2)
-                if percent_prog != last_reported:
-                    last_reported = percent_prog
-                    print(f'Progress analysing log file: {percent_prog} %\r', end='', flush=True)
-        print('>> Measured proteins recovered from log file')
-
-        if final_prot_start_line is None:
-            print('>> No complete measurement sets found in the log')
-        else:
-            curr_line = 0
-            with open(file=log_path, mode='r') as lpf, open(file=tmp_log_path, mode='w') as npf:
-                for line in lpf:
-                    curr_line += 1
-                    if curr_line < final_prot_start_line:
-                        npf.write(line)
-            os.replace(src=tmp_log_path, dst=log_path)
-
-        # 2. remove the last protein from list incase it wasn't completed fully
-        final_protein = proteins_completed[-1]
-        proteins_completed = [c for c in proteins_completed if c != final_protein]
-        proteins_completed = list(set(proteins_completed))
-
-        # 3. Update df_input to only have the files which haven't been analysed yet
-        if 'completed' not in self.df_input.columns:
-            self.df_input['completed'] = False
-        old_len_df_input = len(self.df_input)
-        idx_to_remove = []
-        files_pdbs = [os.path.basename(a) for a in glob.glob(os.path.join(self.folder, "*pdb"))]
-        for i, r in self.df_input.iterrows():
-            matched_pdb_files = [a.replace('.pdb', '') for a in files_pdbs if r['PDB_Code'] in a]
-            for recover_file in proteins_completed:
-                # case 1: exact match code and file - for measuring data from simulations mainly
-                if r['PDB_Code'] == recover_file:
-                    idx_to_remove.append(i)
-                    self.df_input.at[i, 'completed'] = True
-                    break
-                # case 2: PDB files renamed by curation that are not the PDB code alone
-                if recover_file in matched_pdb_files:
-                    if recover_file not in self.pdb_only_files_to_ignore:
-                        full_recover_file = self.folder + os.sep + recover_file + '.pdb'
-                        self.pdb_only_files_to_ignore.append(full_recover_file)
-
-            perc_prog_remove = round((i/len(self.df_input))*100, 2)
-            print(f'Progress removing measured files: {perc_prog_remove} %\r', end='', flush=True)
-
-        self.df_input = self.df_input.drop(idx_to_remove)
-        new_len_df_input = len(self.df_input)
-        lines_df_input_removed = old_len_df_input - new_len_df_input
-        files_left_to_calc = len(self.df_input) - len(self.pdb_only_files_to_ignore)
-        print(f'>> {lines_df_input_removed} exact matches in PDB codes removed from the input '
-              f'list that have already been calculated.')
-        print(f'>> {len(self.pdb_only_files_to_ignore)} files to ignore in measurements that '
-              f'have already been calculated.')
-        print(f'>> Continuing measurements. {files_left_to_calc} proteins to measure.')
+        self._read_earlier_run(log_path, retry_failed)
         self.measure_PDB_only()
 
 
