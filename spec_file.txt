@@ -9,6 +9,7 @@ dependencies:
   - biopython
   - numpy
   - pandas
+  - pebble>=5.2
   - matplotlib
   - seaborn
   - Modeller

@@ -16,4 +16,5 @@ matplotlib
 seaborn
 requests
 biopython
+pebble
 statsmodels

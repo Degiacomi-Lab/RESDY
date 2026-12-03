@@ -59,6 +59,7 @@ The following required dependencies are installed by `pip install -e .`, and are
 * <a href="https://anaconda.org/conda-forge/biobox">biobox</a> (2.0 or later; `pip install -e .` checks for it but cannot install it, see Installation)
 * <a href="https://anaconda.org/conda-forge/matplotlib">matplotlib</a>
 * <a href="https://anaconda.org/conda-forge/seaborn">seaborn</a>
+* <a href="https://anaconda.org/conda-forge/pebble">pebble</a> (5.2 or later; runs the parallel workers and stops one that exceeds its time limit)
 
 There are also a couple of other required packages for running this pipeline and must be added by hand:
 * <a href="https://anaconda.org/salilab/modeller">Modeller</a> (conda, salilab channel) is needed to patch gaps in a structure, without it all protein curation is unavailable significantly limiting output.

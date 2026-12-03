@@ -23,6 +23,7 @@ dependencies = [
     "requests",
     "biopython",
     "biobox>=2.0",
+    "pebble>=5.2",
 ]
 
 # Modeller is required by the structure patching step (resdy.patcher) but is not
