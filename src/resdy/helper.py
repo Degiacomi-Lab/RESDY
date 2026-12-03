@@ -180,11 +180,11 @@ def sort_residue_key(df, include_chain=False):
     data is to only aggregate on UNIPROT code and resid id, however there may be times aggregating
     by chain is well is necessary. This will return the key to aggregate on. 
     '''
-    key = RESIDUE_KEY_CHAIN if include_chain else RESIDUE_KEY
+    key = list(RESIDUE_KEY_CHAIN) if include_chain else list(RESIDUE_KEY)
     if 'Uniprot_Entry' not in df.columns:
         key = ['PDB_Code'] + [k for k in key if k != 'Uniprot_Entry']
     if 'Anchor' in df.columns:
-        key = key.append('Anchor')
+        key.append('Anchor')
     return [k for k in key if k in df.columns]
 
 
