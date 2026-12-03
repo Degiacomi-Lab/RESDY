@@ -6,6 +6,7 @@ import concurrent.futures
 import json
 import urllib.request
 import requests
+import time
 from requests.adapters import HTTPAdapter, Retry
 import pandas as pd
 import numpy as np
@@ -48,6 +49,9 @@ class Uniprot(object):
         self.uniprot_to_GO = {}  # uniprot as key
         self.name_to_code = {}
         self.code_to_name = {}
+
+        self.thread_workers = 8
+        self.timing_report_name = 'uniprot_extraction_timings.json'
 
 
     def count_organism_proteins(self, code, reviewed_only=False):
@@ -130,7 +134,7 @@ class Uniprot(object):
         return codes
 
 
-    def get_protein_data(self, uniprot_code, pdb_code_target="", chain_target=""):
+    def get_protein_data(self, uniprot_code, pdb_code_target='', chain_target=''):
         '''
         Worker function for get_protein_data to allow for parallel processing of this data and also
         single run calling of this function if you are just interested in one singular one.
@@ -153,6 +157,7 @@ class Uniprot(object):
             combination of uniprot code, pdb target, chain target.
         :rtype: Pandas DataFrame
         '''
+        t_prot_data_start = time.time()
 
         prot_data = pd.DataFrame()
 
@@ -170,8 +175,9 @@ class Uniprot(object):
             try:
                 # get latest AF structure details for the uniprot code
                 try:
-                    af_details_response = requests.get(f'https://alphafold.ebi.ac.uk/api/prediction/'
-                                                       f'{uniprot_code}?include_complexes=false',
+                    af_details_response = requests.get(f'https://alphafold.ebi.ac.uk/api/'
+                                                       f'prediction/{uniprot_code}?include_'
+                                                       f'complexes=false',
                                                        timeout=10)
                     if not af_details_response.ok:
                         af_details_response.raise_for_status()
@@ -245,7 +251,9 @@ class Uniprot(object):
         if not self.parallel:
             self.df = pd.concat([self.df, prot_data], ignore_index=True)
 
-        return prot_data
+        t_prot_data_taken = round(time.time() - t_prot_data_start, 2)
+
+        return prot_data, t_prot_data_taken
 
 
     def get_pdb_organism_details(self, pdb_code, uniprot_code=None):
@@ -308,7 +316,8 @@ class Uniprot(object):
         return {'Organism_Name': '; '.join(names), 'Organism_TaxID': '; '.join(taxids)}
 
 
-    def from_organism(self, code, reviewed_only=False):
+    def from_organism(self, code, reviewed_only=False,
+                         report_timing_stats=False):
         '''
         Function to go from an organism to dataframe of proteins ready to be curated in the protein
         class. This will take an organism code, find all the proteins associated with this proteome,
@@ -319,16 +328,28 @@ class Uniprot(object):
         :type code: str
         :param reviewed_only: Toggle to return only reviewed proteins or all
         :type reviewed_only: bool
+        :param report_timing_stats: Option to produce a report on the statistics with the amount of
+            time taken while curating the data on uniprot for the csv file given. Default is False.
+            Setting True will give a report 'uniprot_timing_report.json' file out.
+        :type report_timing_stats: bool
         '''
-        prot_list = self.get_organism_proteins(code=code, reviewed_only=reviewed_only)
-        print(f'Extracting protein information for {len(prot_list)} proteins from {code}.')
+        t_start_overall = time.time()
 
-        self._fetch_all_uniprot_info(prot_list, [''] * len(prot_list))
+        prot_list = self.get_organism_proteins(code=code, reviewed_only=reviewed_only)
+        print(f'>> Extracting protein information for {len(prot_list)} proteins from {code}.')
+
+        time_report = self._fetch_all_uniprot_info(prot_list, [''] * len(prot_list))
 
         self.df = self.df.drop_duplicates()
 
+        t_overall_taken = round(time.time() - t_start_overall, 2)
+        num_unis_investigated = len(prot_list)
 
-    def from_csv_file(self, csv_file):
+        if report_timing_stats:
+            self._report_timings(t_overall_taken, num_unis_investigated, time_report)
+
+
+    def from_csv_file(self, csv_file, report_timing_stats=False):
         '''
         Parse a .csv file to find uniprot and pdb codes to pass into the pipeline. If you want to
         just input uniprot codes put them in the first column and leave the second empty. If you
@@ -337,7 +358,12 @@ class Uniprot(object):
         :param csv_file: Path to the csv file containing the desired uniprot codes and optional pdb
             codes
         :type csv_file: str
+        :param report_timing_stats: Option to produce a report on the statistics with the amount of
+            time taken while curating the data on uniprot for the csv file given. Default is False.
+            Setting True will give a report 'uniprot_timing_report.json' file out.
+        :type report_timing_stats: bool
         '''
+        t_start_overall = time.time()
 
         try:
             csv_df = pd.read_csv(csv_file)
@@ -378,12 +404,39 @@ class Uniprot(object):
                 print(f'>> Error {e}')
                 continue
 
-        self._fetch_all_uniprot_info(multi_prot_sets['uniprot_code'],
-                                     multi_prot_sets['pdb_code'])
+        time_report = self._fetch_all_uniprot_info(multi_prot_sets['uniprot_code'],
+                                                   multi_prot_sets['pdb_code'])
 
         self.df = self.df.drop_duplicates()
         self.df = self.df.sort_values(by='Uniprot_Entry')
         self.df = self.df.reset_index(drop=True)
+
+        t_overall_taken = round(time.time() - t_start_overall, 2)
+        num_unis_investigated = len(multi_prot_sets['uniprot_code'])
+
+        if report_timing_stats:
+            self._report_timings(t_overall_taken, num_unis_investigated, time_report)
+
+
+    def _report_timings(self, t_overall_taken, num_unis_investigated, individual_details):
+        '''
+        Take information provided from running either UP.from_csv_file() or
+        UP.from_organism() and report the time taken when calculating data on this.
+        '''
+        avg_time = round(t_overall_taken / num_unis_investigated, 2)
+        timing_report_json = {'Overall_Time': t_overall_taken,
+                              'Num_Uniprot_Investigated': num_unis_investigated,
+                              'Average_per_uniprot': avg_time,
+                              'Num_threads': self.thread_workers,
+                              'Worker_Details': individual_details}
+        outname = os.path.join(self.outdir, self.timing_report_name)
+
+        if os.path.exists(outname):
+            f_out = open(outname, 'a')
+        else:
+            f_out = open(outname, 'w')
+
+        json.dump(timing_report_json, f_out, indent=2)
 
 
     def _fetch_all_uniprot_info(self, uniprot_codes, pdb_codes):
@@ -399,16 +452,20 @@ class Uniprot(object):
             uniprot code. If none is required for a uniprot code, pass '' for that value in the
             pdb_code list
         :type pdb_code: list
+        :returns timing_details: Dictionary of details on the time taken to extract information
+            from Uniprot on the Uniprot code given.
+        :rtype: dict
         '''
 
         if len(uniprot_codes) != len(pdb_codes):
             raise ValueError('>> Lists given the fetching function are not equal, check inputs.')
 
         frames = []
+        timing_details = {}
         self.parallel = True
 
         try:
-            with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=self.thread_workers) as executor:
                 executor_outs = []
 
                 for uni, pdb in zip(uniprot_codes, pdb_codes):
@@ -417,7 +474,10 @@ class Uniprot(object):
 
                 for uni, details in executor_outs:
                     try:
-                        frames.append(details.result())
+                        prot_data, time_taken = details.result()
+                        frames.append(prot_data)
+                        timing_details[uni] = {'Time_Taken': time_taken,
+                                               'Num_Strucs_Identified': len(prot_data)}
                     except Exception as e:
                         print(f'>> No data obtained from UNIPROT for {uni}; error: {str(e)}')
         finally:
@@ -425,6 +485,8 @@ class Uniprot(object):
 
         if frames:
             self.df = pd.concat([self.df] + frames, ignore_index=True)
+
+        return timing_details
 
 
     def filter_by_technique(self, list_of_techniques):

@@ -27,17 +27,30 @@ class Test_Uniprot(unittest.TestCase):
         self.assertEqual(len(codes_review), 4)
         self.assertEqual(len(codes_all), 5)
 
-        self.UP.from_organism(code='UP000007445', reviewed_only=True)
+        self.UP.from_organism(code='UP000007445', reviewed_only=True,
+                              report_timing_stats=True)
         self.assertEqual(len(self.UP.df), 4)
+        self.assertTrue(os.path.isfile(os.path.join(self.outdir,
+                                                    'uniprot_extraction_timings.json')))
+        self.UP.df = pd.DataFrame()
         self.UP.from_organism(code='UP000007445', reviewed_only=False)
         print(self.UP.df)
         self.assertEqual(len(self.UP.df), 5)
 
+
     def test_get_protein_data(self):
         self.UP.get_protein_data('P09167')
+        self.assertTrue('P09167' in list(self.UP.df['Uniprot_Entry']))
+        self.UP.df = pd.DataFrame()
         self.UP.get_protein_data('P0CG48', '2MWS')
+        self.assertTrue('P0CG48' in list(self.UP.df['Uniprot_Entry']))
+        self.assertTrue(len(self.UP.df) == 1)
 
-        self.UP.from_csv_file(csv_file=self.demo_csv)
+        self.UP.df = pd.DataFrame()
+        self.UP.from_csv_file(csv_file=self.demo_csv, report_timing_stats=True)
+        self.assertTrue(len(self.UP.df) > 0)
+        self.assertTrue(os.path.isfile(os.path.join(self.outdir,
+                                                    'uniprot_extraction_timings.json')))
 
     def test_get_org_details(self):
         org_out = self.UP.get_pdb_organism_details('1UBQ')
