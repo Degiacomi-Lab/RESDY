@@ -248,6 +248,9 @@ class Measure(object):
         self.empty_structures = set()
         # the feature columns of the pass being measured
         self.pass_columns = []
+        # for each (UniProt code, file name) pair, the columns its frames hold in the log
+        # of the run being restarted
+        self.features_logged = {}
         self.report_errors = report_errors
         if self.report_errors:
             self.error_filename = self._setup_report_errors_file()
@@ -895,13 +898,23 @@ class Measure(object):
             self._cleanup_calculation_files()
 
 
-    def restart_measure_data(self):
+    def restart_measure_data(self, retry_failed=False):
         '''
         Determine the appropriate measures function to call based on the combination of running
         PDB_only and in parallel, reducing the number of individual functions that the user will
         have to call themselves. Different to measure_data() as this will restart the measurements
         from final previous point rather than starting again. Raises a ValueError if the settings
         differ from those the measurement was started with.
+
+        The structure files that are whole in the log are kept, and so are those listed in
+        the table of unmeasured structures (UNMEASURED_FILE). The others are measured, and
+        added to the log and to the table.
+
+        :param retry_failed: True to measure again the structures listed in the table of
+            unmeasured structures as having no measurements at all (time limit reached,
+            worker ended, file not readable). By default they are left as they are. A
+            single feature that failed on a structure is never measured again.
+        :type retry_failed: bool
         '''
         with mp_hide_main_from_children():
             self._check_settings()
@@ -909,7 +922,7 @@ class Measure(object):
             match (self.PDB_only, self.parallel):
                 case (False, False) | (False, True):
                     # not PDB only and parallel or series
-                    self.restart_measure()
+                    self.restart_measure(retry_failed=retry_failed)
                 case (True, True) | (True, False):
                     # PDB only and parallel or series
                     self.restart_measure_pdb_only()
@@ -1004,6 +1017,7 @@ class Measure(object):
         '''
         self.failed_structures = set()
         self.empty_structures = set()
+        self.features_logged = {}
         if os.path.exists(self.failure_path):
             os.remove(self.failure_path)
 
@@ -1046,7 +1060,8 @@ class Measure(object):
           the GPU features afterwards, in series. In a series run all features are measured
           together.
         - A file that failed as a whole, or has no residue of interest, in the first pass
-          is left out of the second (:meth:`_skip_file`).
+          is left out of the second (:meth:`_skip_file`). In a restart, so is a file whose
+          frames in the log already hold the features of the pass.
         - A worker that runs for longer than ``parallel_timeout`` on one file is stopped.
           The file is listed in the table of unmeasured structures and the run goes on.
         '''
@@ -1329,14 +1344,93 @@ class Measure(object):
 
     def _skip_file(self, key):
         '''
-        True when a file is not to be measured: it has no residue of interest, or it failed
-        as a whole.
+        True when a file is not to be measured in the current pass: it has no residue of
+        interest, it failed as a whole, or the log of the run being restarted already holds
+        the features of the pass for it.
         '''
         if key in self.empty_structures:
             return True
         if key in self.failed_structures:
             return True
+        if self._file_is_done(key):
+            return True
         return False
+
+
+    def _file_is_done(self, key):
+        '''
+        True when the frames of a file in the log hold every feature column of the current
+        pass. A feature that failed on the file counts: its column is in the frame, with
+        missing values.
+
+        :param key: (UniProt code, file name without extension), see :meth:`_task_key`.
+        '''
+        if key not in self.features_logged:
+            return False
+        logged = self.features_logged[key]
+        for name in self.pass_columns:
+            if name not in logged:
+                return False
+        return True
+
+
+    def _listed_structures(self, marker):
+        '''
+        :param marker: WHOLE_STRUCTURE or NO_RESIDUE.
+        :returns: the (UniProt code, file name) pairs that the table of unmeasured structures
+            lists with that marker.
+        :rtype: set
+        '''
+        failures = self._read_failures()
+        listed = set()
+        for _, row in failures[failures['Feature'] == marker].iterrows():
+            listed.add((row['Uniprot_Entry'], row['PDB_Code']))
+        return listed
+
+
+    def _forget_whole_failures(self):
+        '''
+        Remove from the table of unmeasured structures the structures that have no
+        measurements at all, so that they are measured again. The rows of single features
+        and of structures with no residue of interest stay.
+        '''
+        if not os.path.exists(self.failure_path):
+            return
+        failures = self._read_failures()
+        kept = failures[failures['Feature'] != WHOLE_STRUCTURE]
+        kept.to_csv(self.failure_path, index=False)
+
+
+    def _drop_unfinished_frame(self, log_path='measure_log.txt'):
+        '''
+        Cut from the log file what follows its last line of dashes: a frame that was being
+        written when the run stopped. The frames a restart writes then start on a clean line.
+
+        :param log_path: the file name of the log, inside the output directory.
+        :type log_path: str
+        '''
+        log_path = os.path.join(self.outdir, log_path)
+        with open(log_path, encoding='UTF-8') as inf:
+            log_text = inf.read()
+
+        end_of_whole_frames = 0
+        for separator in re.finditer(r'^-{10,}[ \t]*$', log_text, flags=re.MULTILINE):
+            end_of_whole_frames = separator.end()
+
+        whole = log_text[:end_of_whole_frames]
+        if whole:
+            whole = whole + '\n'
+        if whole == log_text:
+            return
+
+        # the file is rewritten, so the handler that holds it open is closed first
+        logger = logging.getLogger('MeasureLog')
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+            handler.close()
+        with open(log_path, 'w', encoding='UTF-8') as outf:
+            outf.write(whole)
+        self._ensure_logger()
 
 
     @staticmethod
@@ -1513,6 +1607,8 @@ class Measure(object):
         - The lines of all the frames are read, whatever their columns, and the rows of each
           residue are brought together (:meth:`_assemble`).
         - Sets self.df to be the data output recovered from the log file.
+        - Records in ``self.features_logged``, for each structure file, the columns its
+          frames hold. This is what tells a restart which files are done.
 
         :param log_path: the file name for the log file to convert
         :type log_path: str
@@ -1524,25 +1620,39 @@ class Measure(object):
         print('WARNING: could take up to a few minutes depending on '
               'the number of measurements completed.')
 
-        with open(log_path) as inf:
+        with open(log_path, encoding='UTF-8') as inf:
             log_text = inf.read()
 
         chunks = re.split(r'^-{10,}\s*$', log_text, flags=re.MULTILINE)
         whole_frames = chunks[:-1]
 
         records = []
+        self.features_logged = {}
         for chunk in whole_frames:
             for line in chunk.splitlines():
                 line = line.strip()
                 if not line.startswith('{'):
                     continue
                 try:
-                    records.append(json.loads(line))
+                    record = json.loads(line)
                 except json.JSONDecodeError:
                     # skip partial/corrupt line
                     continue
+                records.append(record)
 
-        self.df = self._assemble(pd.DataFrame(records))
+                key = (str(record.get('Uniprot_Entry', '')), str(record.get('PDB_Code', '')))
+                if key not in self.features_logged:
+                    self.features_logged[key] = set()
+                self.features_logged[key].update(record.keys())
+
+        table = pd.DataFrame(records)
+        # a column with no value in the log is a column of missing numbers, as it is in
+        # the table of a run
+        for column in table.columns:
+            if table[column].isna().all():
+                table[column] = np.nan
+
+        self.df = self._assemble(table)
         print('>> Data recovered from log file')
         print(f'>> Number of measurements read: {len(self.df)}')
         return self.df
@@ -1574,65 +1684,43 @@ class Measure(object):
         return assembled[list(table.columns)]
 
 
-    def restart_measure(self, log_path='measure_log.txt'):
+    def restart_measure(self, log_path='measure_log.txt', retry_failed=False):
         '''
-        A function to restart the measurements calculations Useful if the initial run of the
-        measurements crashes or gets stuck Works out how far along the simulation was by running an
-        analysis of the measures log file
+        Continue a measurement that stopped before its end.
 
         .. rubric:: Method
 
-        - Read over the measures log file and collate a list of files that have been analysed
-        - Remove the final value from the list as this may not have been done properly
-        - Remove completed files from files to do
-        - Restart measure_dataframe() with the new list
+        - Read the log (:meth:`recover_from_log`): its measurements are kept, and a frame
+          that was being written when the run stopped is cut from the file.
+        - Read the table of unmeasured structures: the structures it lists as having no
+          measurements, or no residue of interest, are not measured again.
+        - Call :meth:`measure_dataframe`, which measures the structure files that are in
+          neither. A file is done for a pass when its frames in the log hold every feature
+          column of the pass (:meth:`_file_is_done`).
 
         :param log_path: The name of the measures log file By default takes the name
             'measure_log.txt'
         :type log_path: str
+        :param retry_failed: True to measure again the structures listed in the table of
+            unmeasured structures as having no measurements at all (time limit reached,
+            worker ended, file not readable). By default they are left as they are.
+        :type retry_failed: bool
         '''
 
         if self.PDB_only:
             return 'restart_measure() function not callable when using PDB_only'
 
         print('>> Restarting measurements')
-        # 1. Analyse the measures log file to create a list of files that were analysed
         self.recover_from_log(log_path=log_path)
-        print('>> Recovered measurement data from log file to workout which protein are left...')
+        self._drop_unfinished_frame(log_path=log_path)
 
-        # remove the last protein from list incase it wasn't completed fully
-        measured_proteins = list(self.df['Uniprot_Entry'])
-        print(self.df)
-        if measured_proteins:
-            final_protein = measured_proteins[-1]
-            proteins_completed = list(set(measured_proteins))
-            proteins_completed = [c for c in proteins_completed if c != final_protein]
+        if retry_failed:
+            self._forget_whole_failures()
+        self.failed_structures = self._listed_structures(WHOLE_STRUCTURE)
+        self.empty_structures = self._listed_structures(NO_RESIDUE)
 
-            # potentially worth removing final set of measurements from log file, however this
-            # won't propagate through as we keep final copy of a duplicate when calculating
-            # anyway.
-
-            is_last_entry = self.df['Uniprot_Entry'] == final_protein
-            self.df = self.df[~is_last_entry].reset_index(drop=True)
-
-            for col in self.df.columns:
-                as_num = pd.to_numeric(self.df[col], errors='coerce')
-                if as_num.notna().sum() == self.df[col].notna().sum():
-                    self.df[col] = as_num
-
-            # 2. Update df_input to only have the files which haven't been analysed yet
-            idx_to_remove = []
-            for i, r in self.df_input.iterrows():
-                if r['Uniprot_Entry'] in proteins_completed:
-                    idx_to_remove.append(i)
-            self.df_input = self.df_input.drop(idx_to_remove)
-
-        else:
-            print(f'>> No measurements of proteins were identified in the given log file: '
-                  f'{log_path}, starting again from scratch')
-
-        # 3. Restart the measure_dataframe() with the new file list
-        print(f'>> Continuing measurements. {len(self.df_input)} proteins to measure.')
+        print(f'>> Continuing measurements. {len(self.features_logged)} structure file(s) '
+              f'found in the log.')
         self.measure_dataframe()
 
 

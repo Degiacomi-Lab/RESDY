@@ -339,6 +339,11 @@ class Test_Measure(unittest.TestCase):
                         parallel=True,
                         include_modified=False)
         M.restart_measure_data()
+        # every file of the demo is in its log: nothing is measured
+        saved = pd.read_csv(os.path.join('demo', 'measures.csv'))
+        self.assertEqual(len(M.df), len(saved))
+        self.assertFalse(os.path.exists(os.path.join(self.outdir,
+                                                     'unmeasured_pdb_files.csv')))
 
     def test_recovery(self):
         '''
@@ -554,6 +559,136 @@ class Test_Measure(unittest.TestCase):
             self.assertEqual(len(set(M.df['PDB_Code'])), n_files)
         finally:
             self._close_log()
+
+    def test_restart_measures_only_what_is_missing(self):
+        '''
+        A log cut in the middle of a frame is continued: the whole frames are kept, the
+        other files are measured, and the table is that of the uninterrupted run. A second
+        restart finds nothing to measure.
+        '''
+        print('-> Test restarting from a log that was cut')
+        df = self.df_prot[self.df_prot['PDB_Code'].isin(['1A6M', '13LD'])]
+        key = ['PDB_Code', 'Chain', 'Resid']
+        log_path = os.path.join(self.outdir, 'measure_log.txt')
+
+        def new_measure():
+            return RD.Measure(df_input=df, outdir=self.outdir, features_dict={'sasa': {}},
+                              parallel=True, activate_log=True, include_modified=False)
+
+        try:
+            M = new_measure()
+            M.measure_data()
+            whole_run = M.df.sort_values(key).reset_index(drop=True)
+            n_files = len(set(whole_run['PDB_Code']))
+            self.assertEqual(self._frames_in_log(), n_files)
+            self._close_log()
+
+            # keep three whole frames and half of the fourth
+            with open(log_path) as handle:
+                text = handle.read()
+            pieces = re.split(r'(^-{10,}\s*$)', text, flags=re.MULTILINE)
+            with open(log_path, 'w') as handle:
+                handle.write(''.join(pieces[:6]) + pieces[6][: len(pieces[6]) // 2])
+            kept = set()
+            for line in ''.join(pieces[:6]).splitlines():
+                if line.startswith('{'):
+                    kept.add(json.loads(line)['PDB_Code'])
+            self.assertEqual(len(kept), 3)
+
+            M = new_measure()
+            M.restart_measure_data()
+            restarted = M.df.sort_values(key).reset_index(drop=True)
+            # one frame per file: the three kept, and one for each file measured now
+            self.assertEqual(self._frames_in_log(), n_files)
+            # the log keeps 10 decimals, hence the tolerance
+            pd.testing.assert_frame_equal(restarted, whole_run, check_like=True,
+                                          check_dtype=False, check_exact=False,
+                                          rtol=1e-9, atol=1e-9)
+
+            M = new_measure()
+            M.restart_measure_data()
+            self.assertEqual(self._frames_in_log(), n_files)
+            self.assertEqual(len(M.df), len(whole_run))
+        finally:
+            self._close_log()
+
+    def test_restart_leaves_failures_unless_asked(self):
+        '''
+        A restart does not measure again what the table of unmeasured structures lists.
+        With retry_failed=True it measures again the structures with no measurements at
+        all, and only those.
+        '''
+        print('-> Test restarting with structures that failed')
+        df = self.df_prot[self.df_prot['PDB_Code'].isin(['1A6M', '13LD'])].copy()
+        # a second input row on 13LD, for a chain that does not exist: nothing to measure
+        no_residue = df[df['PDB_Code'] == '13LD'].copy()
+        no_residue['Uniprot_Entry'] = 'NOCHAIN'
+        no_residue['Chains'] = 'Z'
+        df = pd.concat([df, no_residue], ignore_index=True)
+
+        curated = os.path.join(self.outdir, 'curated')
+        bad_file = os.path.join(curated, '1A6M-altBAD.pdb')
+        with open(bad_file, 'w') as handle:
+            handle.write('this is not a structure\n')
+
+        def new_measure():
+            M = RD.Measure(df_input=df, outdir=self.outdir, features_dict={'sasa': {}},
+                           activate_log=True, include_modified=False)
+            fake_features.add_to(M)
+            return M
+
+        try:
+            os.environ['RESDY_FAKE_FEATURE'] = json.dumps({'1A6M-alt1B': 'raise'})
+            try:
+                M = new_measure()
+                M.measure_data()
+            finally:
+                del os.environ['RESDY_FAKE_FEATURE']
+            n_frames = self._frames_in_log()
+            first_table = self._unmeasured()
+            self.assertEqual(n_frames, len(set(M.df['PDB_Code'])))
+            self.assertEqual(sorted(first_table['Feature']),
+                             sorted(['(all)', 'fakefeat'] + ['(no residue)'] * 4))
+
+            # the file can now be read and the fake feature no longer fails
+            shutil.copyfile(os.path.join(curated, '1A6M-alt1A.pdb'), bad_file)
+
+            M = new_measure()
+            M.restart_measure_data()
+            self.assertEqual(self._frames_in_log(), n_frames)
+            pd.testing.assert_frame_equal(self._unmeasured(), first_table)
+            self.assertNotIn('1A6M-altBAD', set(M.df['PDB_Code']))
+
+            M = new_measure()
+            M.restart_measure_data(retry_failed=True)
+            self.assertEqual(self._frames_in_log(), n_frames + 1)
+            self.assertIn('1A6M-altBAD', set(M.df['PDB_Code']))
+            table = self._unmeasured()
+            self.assertEqual(sorted(table['Feature']),
+                             sorted(['fakefeat'] + ['(no residue)'] * 4))
+            # the feature that failed on a structure is not measured again
+            of_file = M.df[M.df['PDB_Code'] == '1A6M-alt1B']
+            self.assertTrue(of_file['fakefeat'].isna().all())
+            self.assertTrue(of_file['sasa'].notna().all())
+        finally:
+            self._close_log()
+
+    def test_a_file_is_done_for_each_pass_separately(self):
+        '''
+        A parallel run measures the CPU features and then the GPU features. A file whose
+        frame of GPU features is not in the log is done for the first pass only.
+        '''
+        M = RD.Measure(df_input=self.df_prot[:1], outdir=self.outdir,
+                       features_dict={'sasa': {}}, include_modified=False)
+        M.features_logged = {('P1', 'both'): {'PDB_Code', 'Chain', 'Resid', 'sasa', 'aev'},
+                             ('P1', 'cpu_only'): {'PDB_Code', 'Chain', 'Resid', 'sasa'}}
+        M.pass_columns = ['sasa']
+        self.assertTrue(M._file_is_done(('P1', 'both')))
+        self.assertTrue(M._file_is_done(('P1', 'cpu_only')))
+        self.assertFalse(M._file_is_done(('P1', 'not_in_the_log')))
+        M.pass_columns = ['aev']
+        self.assertTrue(M._file_is_done(('P1', 'both')))
+        self.assertFalse(M._file_is_done(('P1', 'cpu_only')))
 
     def test_min_dist_other_chain(self):
         # metadata column: NaN for one chain, a distance otherwise, no row without an anchor
