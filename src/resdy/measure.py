@@ -1806,94 +1806,26 @@ class Measure(object):
         - Restart measure_dataframe() with the new list.
 
         :param log_path: The name of the measures log file By default takes the name
-            'measure_log.txt'
+            'measure_log.txt'.
         :type log_path: str
         '''
 
         if not self.PDB_only:
-            print('>> restart_measure_pdb_only() function not callable when not running PDB only')
-            return 'restart_measure_pdb_only() function not callable when not running PDB only'
+            print('>> restart_measure_pdb_only() function not callable when not running PDB only.')
+            return 'restart_measure_pdb_only() function not callable when not running PDB only.'
 
-        print('>> Preparing to restart measurements on PDB only')
-        # 1. Analyse the measures log file to create a list of files that were analysed
-        tmp_log_path = os.path.join(self.outdir, f'{os.path.splitext(log_path)[0]}_tmp.txt')
-        log_path = os.path.join(self.outdir, log_path)
-        print(f'>> Finding measured proteins from log file: {log_path}')
-        proteins_completed = []
-        with open(log_path, "rb") as f:
-            num_lines = sum(1 for _ in f)
-
-        if num_lines == 0:
-            print('>> No previous measures data is found in the specified log file. Make sure '
-                  'the log file stated is correct or run measure_pdb_only() from start.')
-            return
-
-        curr_line = 0
-        final_prot_start_line = None
-        last_reported = 0
-        with open(file=log_path, mode='r') as lpf:
-            for line in lpf:
-                curr_line += 1
-                if line[0].isalpha() or line[0] in [' ', '-']:
-                    continue
-                parts = line.split()
-                protein_code = parts[1].split('/')[-1]
-                proteins_completed.append(protein_code)
-                final_prot_start_line = curr_line
-                percent_prog = round((curr_line/num_lines)*100, 2)
-                if percent_prog != last_reported:
-                    last_reported = percent_prog
-                    print(f'Progress analysing log file: {percent_prog} %\r', end='', flush=True)
-        print('>> Measured proteins recovered from log file')
-
-        if final_prot_start_line is None:
-            print('>> No complete measurement sets found in the log')
+        print('>> Restarting measurements (PDB only)')
+        self.recover_from_log(log_path,
+                              ignore_final_measurement=True)
+        if len(self.df) == 0:
+            print('>> No previous measurements found in the log, starting from scratch...')
+            self.files_already_measured = set()
         else:
-            curr_line = 0
-            with open(file=log_path, mode='r') as lpf, open(file=tmp_log_path, mode='w') as npf:
-                for line in lpf:
-                    curr_line += 1
-                    if curr_line < final_prot_start_line:
-                        npf.write(line)
-            os.replace(src=tmp_log_path, dst=log_path)
+            self.files_already_measured = set(self.df['PDB_Code'])
 
-        # 2. remove the last protein from list incase it wasn't completed fully
-        final_protein = proteins_completed[-1]
-        proteins_completed = [c for c in proteins_completed if c != final_protein]
-        proteins_completed = list(set(proteins_completed))
-
-        # 3. Update df_input to only have the files which haven't been analysed yet
-        if 'completed' not in self.df_input.columns:
-            self.df_input['completed'] = False
-        old_len_df_input = len(self.df_input)
-        idx_to_remove = []
-        files_pdbs = [os.path.basename(a) for a in glob.glob(os.path.join(self.folder, "*pdb"))]
-        for i, r in self.df_input.iterrows():
-            matched_pdb_files = [a.replace('.pdb', '') for a in files_pdbs if r['PDB_Code'] in a]
-            for recover_file in proteins_completed:
-                # case 1: exact match code and file - for measuring data from simulations mainly
-                if r['PDB_Code'] == recover_file:
-                    idx_to_remove.append(i)
-                    self.df_input.at[i, 'completed'] = True
-                    break
-                # case 2: PDB files renamed by curation that are not the PDB code alone
-                if recover_file in matched_pdb_files:
-                    if recover_file not in self.pdb_only_files_to_ignore:
-                        full_recover_file = self.folder + os.sep + recover_file + '.pdb'
-                        self.pdb_only_files_to_ignore.append(full_recover_file)
-
-            perc_prog_remove = round((i/len(self.df_input))*100, 2)
-            print(f'Progress removing measured files: {perc_prog_remove} %\r', end='', flush=True)
-
-        self.df_input = self.df_input.drop(idx_to_remove)
-        new_len_df_input = len(self.df_input)
-        lines_df_input_removed = old_len_df_input - new_len_df_input
-        files_left_to_calc = len(self.df_input) - len(self.pdb_only_files_to_ignore)
-        print(f'>> {lines_df_input_removed} exact matches in PDB codes removed from the input '
-              f'list that have already been calculated.')
-        print(f'>> {len(self.pdb_only_files_to_ignore)} files to ignore in measurements that '
-              f'have already been calculated.')
-        print(f'>> Continuing measurements. {files_left_to_calc} proteins to measure.')
+        print(f'>> {len(self.files_already_measured)} files measurements were recovered from '
+              f'the log file and data stored from this.')
+        print(f'>> Continuing measurements. {len(self.df_input)} proteins to measure.')
         self.measure_PDB_only()
 
 
@@ -1916,7 +1848,8 @@ class Measure(object):
                 try:
                     os.rename(f, os.path.join(dest_path, f))
                 except Exception as e_mv:
-                    print(f'> Failed to move {f} to destination {dest_path} with error: {str(e_mv)}')
+                    print(f'> Failed to move {f} to destination {dest_path} '
+                          f'with error: {str(e_mv)}')
 
         print('\n>> Cleaning up leftover files from measures calculations...')
         dir_files = [f for f in os.listdir() if os.path.isfile(os.path.join(os.getcwd(),f))]
