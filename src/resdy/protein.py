@@ -1598,7 +1598,7 @@ class PDB(object):
                                 list_prev_mod_resids[line[21] + str(aa_num)] = standard_resids_inv[aa_interest]
 
                                 self._revert_mod_in_fasta(pdb, line, read_file_path,
-                                                          aa_num, parent_aa_code)
+                                                          aa_num, standard_resids_inv[aa_interest])
 
                         else:
                             # this could be left as continue if you wanted to leave a gap and try
