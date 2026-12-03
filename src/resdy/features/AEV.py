@@ -223,7 +223,7 @@ class AEV():
                                  'Anchor': anchor, 'aev': aevs}
 
                 if self.include_modified:
-                    aev_to_append['Modified']: list_modified[res_intrst_idx]
+                    aev_to_append['Modified'] = list_modified[res_intrst_idx]
 
                 df_aevs = pd.concat([df_aevs, pd.DataFrame([aev_to_append])], ignore_index=True)
 
