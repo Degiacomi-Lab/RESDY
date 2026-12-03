@@ -309,7 +309,7 @@ proteome that you are studying with this code. This will also vary at each stage
 code. Uniprot produces minimal data. Protein will produce significant amounts of data, in the
 order of tens of GBs of data. Measures will depend on the features given. Scalar quantities
 such as pKa, depth or sasa will leave a relatively small output file. When including vector
-features such as AEVs of ESM-2 embeddings, this will increase the file size to be around a GB.
+features such as AEVs or ESM-2 embeddings, this will increase the file size to be around a GB.
 
 
 How much memory is required to run the RESDY codebase?

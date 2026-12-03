@@ -1197,7 +1197,7 @@ class Patcher():
         :type include_hetatm: bool
         :param chains_of_interest: chains within the protein structure to curate. Default
             is None to attempt patching on all.
-        :tpye chains_of_interest: list
+        :type chains_of_interest: list
         :returns: (path of the curated file, largest gap patched, geometry report). The
             report is what :func:`resdy.geometry.check_geometry` returns for the assembled
             structure, with the number of rebuilt residues added.

@@ -237,7 +237,7 @@ class Analysis:
                 cols = self._statistics_columns(df_plot)
                 feats_found = [f for f,_,_ in cols]
                 if len(feats_found) != len(set(feats_found)):
-                    raise ValueError(f'>> Aggregation \'{agg_type}\' gives several statistics'
+                    raise ValueError(f'>> Aggregation \'{agg_type}\' gives several statistics '
                                      f'per feature. Use plot_type=\'agg\' to plot all.')
 
                 agg_feature = [c for f, s, c in cols if f == feature and s == agg_type][0]
@@ -293,7 +293,7 @@ class Analysis:
                 cols = self._statistics_columns(df_plot)
                 feats_found = [f for f,_,_ in cols]
                 if len(feats_found) != len(set(feats_found)):
-                    raise ValueError(f'>> Aggregation \'{agg_type}\' gives several statistics'
+                    raise ValueError(f'>> Aggregation \'{agg_type}\' gives several statistics '
                                      f'per feature. Use plot_type=\'agg\' to plot all.')
 
                 lost_cols = [a for a in feat_cols if a not in feats_found]
@@ -1177,21 +1177,21 @@ class Analysis:
         agg_init_params = inspect.signature(Aggregation.__init__)
         agg_init_param_names = [a.name for a in agg_init_params.parameters.values()]
 
-        knonwn_kwargs = {k:v for (k,v) in kwargs.items() if k in agg_init_param_names}
+        known_kwargs = {k:v for (k,v) in kwargs.items() if k in agg_init_param_names}
         unknown_kwargs = [k for k,_ in kwargs.items() if k not in agg_init_param_names]
 
         if unknown_kwargs:
             raise ValueError(f'>> Values given as arguments were not recognised as inputs for '
                              f'aggregation: {', '.join(unknown_kwargs)}. Please check the input.')
 
-        if 'features_to_include' not in list(knonwn_kwargs):
-            knonwn_kwargs['features_to_include'] = [a for a in self.df.columns if
+        if 'features_to_include' not in list(known_kwargs):
+            known_kwargs['features_to_include'] = [a for a in self.df.columns if
                                              a not in non_feature_columns(self.df.columns)]
 
         agg = Aggregation(df_measurements=self.df,
                         outdir=self.outdir,
                         aggregation_method=agg_type,
-                        **knonwn_kwargs)
+                        **known_kwargs)
         self.df_agg = agg.aggregate_data()
         agg.save_state(outname=save_name)
 

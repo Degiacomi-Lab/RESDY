@@ -784,7 +784,7 @@ class Measure(object):
         '''
         Everything that defines how the measurement is run which do not change values themselves.
 
-        rtpye: dict
+        :rtype: dict
         '''
         return {'run_in_parallel': self.parallel,
                 'parallel_worker_timeout': self.parallel_timeout,
@@ -1424,7 +1424,7 @@ class Measure(object):
         - Restart measure_dataframe() with the new list
 
         :param log_path: The name of the measures log file By default takes the name
-            'measures_log.txt'
+            'measure_log.txt'
         :type log_path: str
         '''
 
@@ -1445,7 +1445,7 @@ class Measure(object):
             proteins_completed = [c for c in proteins_completed if c != final_protein]
 
             # potentially worth removing final set of measurements from log file, however this
-            # won't propogate through as we keep final copy of a duplicate when calculating
+            # won't propagate through as we keep final copy of a duplicate when calculating
             # anyway.
 
             is_last_entry = self.df['Uniprot_Entry'] == final_protein
@@ -1507,7 +1507,7 @@ class Measure(object):
             if is_feat and col not in merge_key and col not in target.columns:
                 wanted.append(col)
         if not wanted:
-            raise KeyError(f'>> The table returned for feature {col_name} has no'
+            raise KeyError(f'>> The table returned for feature {col_name} has no '
                            f'column to add.')
 
         to_merge = to_merge[merge_key + wanted].copy()
@@ -1806,7 +1806,7 @@ class Measure(object):
         - Restart measure_dataframe() with the new list.
 
         :param log_path: The name of the measures log file By default takes the name
-            'measures_log.txt'
+            'measure_log.txt'
         :type log_path: str
         '''
 

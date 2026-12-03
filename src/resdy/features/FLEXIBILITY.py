@@ -130,7 +130,7 @@ class FLEXIBILITY():
                 report_error_to_file('Flex 1', path, str(e), self.error_filename)
             print(f'Flex Calculation: 1 - Could not load and identify targets within '
                   f'the lysines for calculations: {e}')
-            return pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'Flexibility'])
+            return pd.DataFrame(columns=['Chain', 'Resid', 'Anchor', 'flexibility'])
 
         af_struc = os.path.basename(path).startswith('AF-')
         if af_struc:

@@ -178,7 +178,7 @@ def sort_residue_key(df, include_chain=False):
     '''
     Sort out the key for aggregating the residues. Standard procedure for aggregating the residue
     data is to only aggregate on UNIPROT code and resid id, however there may be times aggregating
-    by chain is well is necessary. This will return the key to aggregate on. 
+    by chain as well is necessary. This will return the key to aggregate on. 
     '''
     key = list(RESIDUE_KEY_CHAIN) if include_chain else list(RESIDUE_KEY)
     if 'Uniprot_Entry' not in df.columns:

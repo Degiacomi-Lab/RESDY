@@ -389,16 +389,16 @@ class Uniprot(object):
     def _fetch_all_uniprot_info(self, uniprot_codes, pdb_codes):
         '''
         Fetch records from uniprot for the lists of uniprot codes and pdb codes given, these
-        lists are produced from teither the from_organims() or from_csv_file() functions. Appends
-        results that are obtained to self.df. The 2 input lists should have correponding values,
+        lists are produced from either the from_organism() or from_csv_file() functions. Appends
+        results that are obtained to self.df. The 2 input lists should have corresponding values,
         if no PDB is given, simply pass '' as the corresponding value to the uniprot entry.
 
         :param uniprot_codes: List of uniprot codes to get information on
         :type uniprot_codes: list
-        :param pdb_codes: Corresponding list of pdb codes if a specfic one is required from that
+        :param pdb_codes: Corresponding list of pdb codes if a specific one is required from that
             uniprot code. If none is required for a uniprot code, pass '' for that value in the
             pdb_code list
-        :type pdb_code: list
+        :type pdb_codes: list
         '''
 
         if len(uniprot_codes) != len(pdb_codes):
