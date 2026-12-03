@@ -1,4 +1,5 @@
 import unittest
+import json
 import os
 import re
 import sys
@@ -11,6 +12,10 @@ import pandas as pd
 
 sys.path.insert(0, os.path.join(os.path.dirname(sys.path[0]), "src"))
 import resdy as RD
+
+# the fake feature of the tests, importable by the worker processes too
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_features
 
 def _backend_available(module):
     '''
@@ -429,6 +434,126 @@ class Test_Measure(unittest.TestCase):
                 logger.removeHandler(handler)
                 handler.close()
             shutil.rmtree(other_outdir, ignore_errors=True)
+
+    def _frames_in_log(self, log_name='measure_log.txt'):
+        with open(os.path.join(self.outdir, log_name)) as handle:
+            return len(re.findall(r'^-{10,}\s*$', handle.read(), flags=re.MULTILINE))
+
+    def _unmeasured(self):
+        path = os.path.join(self.outdir, 'unmeasured_pdb_files.csv')
+        if not os.path.exists(path):
+            return pd.DataFrame(columns=['Uniprot_Entry', 'PDB_Code', 'Feature', 'Reason'])
+        return pd.read_csv(path, dtype=str, keep_default_na=False)
+
+    def _close_log(self):
+        # close the log file, so that the folder can be deleted
+        logger = logging.getLogger('MeasureLog')
+        for handler in list(logger.handlers):
+            logger.removeHandler(handler)
+            handler.close()
+
+    def test_series_and_parallel_give_the_same_table(self):
+        print('-> Test series against parallel')
+        key = ['PDB_Code', 'Chain', 'Resid']
+        tables = []
+        for parallel in (False, True):
+            M = RD.Measure(df_input=self.df_prot[:2], outdir=self.outdir,
+                           features_dict={'sasa': {}, 'seqcharge': {}},
+                           parallel=parallel, include_modified=False)
+            M.measure_data()
+            tables.append(M.df.sort_values(key).reset_index(drop=True))
+        self.assertTrue(len(tables[0]) > 0)
+        pd.testing.assert_frame_equal(tables[0], tables[1])
+
+    def test_unmeasured_structures_are_listed(self):
+        '''
+        A structure over its time limit, a file that cannot be read, a feature that raises,
+        a feature that returns nothing and a structure with no residue of interest each get
+        a row in unmeasured_pdb_files.csv, and the other structures are measured.
+        '''
+        print('-> Test the table of unmeasured structures')
+        df = self.df_prot[self.df_prot['PDB_Code'].isin(['1A6M', '13LD'])].copy()
+        # a second input row on 13LD, for a chain that does not exist: nothing to measure
+        no_residue = df[df['PDB_Code'] == '13LD'].copy()
+        no_residue['Uniprot_Entry'] = 'NOCHAIN'
+        no_residue['Chains'] = 'Z'
+        df = pd.concat([df, no_residue], ignore_index=True)
+
+        curated = os.path.join(self.outdir, 'curated')
+        with open(os.path.join(curated, '1A6M-altBAD.pdb'), 'w') as handle:
+            handle.write('this is not a structure\n')
+        n_files_13ld = len([f for f in os.listdir(curated)
+                            if f.startswith('13LD') and f.endswith('.pdb')])
+        n_files_1a6m = len([f for f in os.listdir(curated)
+                            if f.startswith('1A6M') and f.endswith('.pdb')]) - 1
+
+        os.environ['RESDY_FAKE_FEATURE'] = json.dumps({'1A6M-alt1A': 'sleep',
+                                                       '1A6M-alt1B': 'raise',
+                                                       '13LD-alt1A': 'empty'})
+        try:
+            M = RD.Measure(df_input=df, outdir=self.outdir, features_dict={'sasa': {}},
+                           parallel=True, parallel_timeout=30, activate_log=True,
+                           include_modified=False)
+            fake_features.add_to(M)
+            M.measure_data()
+        finally:
+            del os.environ['RESDY_FAKE_FEATURE']
+            self._close_log()
+
+        table = self._unmeasured()
+        rows = {(r['Uniprot_Entry'], r['PDB_Code'], r['Feature']): r['Reason']
+                for _, r in table.iterrows()}
+        self.assertEqual(rows[('P02185', '1A6M-alt1A', '(all)')], 'time limit of 30 s reached')
+        self.assertTrue(rows[('P02185', '1A6M-altBAD', '(all)')]
+                        .startswith('file could not be read'))
+        self.assertIn('ValueError', rows[('P02185', '1A6M-alt1B', 'fakefeat')])
+        self.assertEqual(rows[('P10724', '13LD-alt1A', 'fakefeat')],
+                         'the feature returned an empty table')
+        no_residue_rows = table[table['Feature'] == '(no residue)']
+        self.assertEqual(len(no_residue_rows), n_files_13ld)
+        self.assertEqual(set(no_residue_rows['Uniprot_Entry']), {'NOCHAIN'})
+        self.assertEqual(len(table), 4 + n_files_13ld)
+
+        measured = set(M.df['PDB_Code'])
+        self.assertNotIn('1A6M-alt1A', measured)
+        self.assertNotIn('1A6M-altBAD', measured)
+        self.assertEqual(len(measured), n_files_1a6m - 1 + n_files_13ld)
+        # one frame in the log for each file measured, written by the main process
+        self.assertEqual(self._frames_in_log(), len(measured))
+
+        # where the fake feature failed, its value is missing and the other feature is there
+        for stem in ('1A6M-alt1B', '13LD-alt1A'):
+            of_file = M.df[M.df['PDB_Code'] == stem]
+            self.assertTrue(len(of_file) > 0)
+            self.assertTrue(of_file['fakefeat'].isna().all())
+            self.assertTrue(of_file['sasa'].notna().all())
+        elsewhere = M.df[~M.df['PDB_Code'].isin(['1A6M-alt1B', '13LD-alt1A'])]
+        self.assertTrue(elsewhere['fakefeat'].notna().all())
+        self.assertEqual([os.path.basename(f) for f in M.wrong_pdb_file], ['1A6M-altBAD.pdb'])
+
+    def test_new_run_starts_from_an_empty_log_and_table(self):
+        print('-> Test that a new run empties the log and the table')
+        df = self.df_prot[self.df_prot['PDB_Code'] == '1A6M']
+        curated = os.path.join(self.outdir, 'curated')
+        bad_file = os.path.join(curated, '1A6M-altBAD.pdb')
+        with open(bad_file, 'w') as handle:
+            handle.write('this is not a structure\n')
+        try:
+            M = RD.Measure(df_input=df, outdir=self.outdir, features_dict={'sasa': {}},
+                           activate_log=True, log_path='new_run_log.txt',
+                           include_modified=False)
+            M.measure_data()
+            n_files = len(set(M.df['PDB_Code']))
+            self.assertEqual(self._frames_in_log('new_run_log.txt'), n_files)
+            self.assertEqual(len(self._unmeasured()), 1)
+
+            os.remove(bad_file)
+            M.measure_data()
+            self.assertEqual(self._frames_in_log('new_run_log.txt'), n_files)
+            self.assertEqual(len(self._unmeasured()), 0)
+            self.assertEqual(len(set(M.df['PDB_Code'])), n_files)
+        finally:
+            self._close_log()
 
     def test_min_dist_other_chain(self):
         # metadata column: NaN for one chain, a distance otherwise, no row without an anchor
