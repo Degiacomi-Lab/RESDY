@@ -1124,5 +1124,98 @@ class Test_Feature_Settings(unittest.TestCase):
             AEV(cutoff=0)
 
 
+class Test_External_Programs(unittest.TestCase):
+    '''
+    Features launch external programs through resdy/features/external.py, which gives each
+    program a time limit.
+    '''
+
+    def test_program_is_run(self):
+        from resdy.features.external import run_program
+        done = run_program([sys.executable, '-c', 'print("hello")'],
+                           capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(done.stdout.strip(), 'hello')
+
+    def test_program_over_its_time_limit_is_ended(self):
+        import subprocess
+        import time
+        from resdy.features.external import run_program
+        start = time.time()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            run_program([sys.executable, '-c', 'import time; time.sleep(600)'], timeout=2)
+        self.assertLess(time.time() - start, 60)
+
+    def test_error_code_raises_unless_told_otherwise(self):
+        import subprocess
+        from resdy.features.external import run_program
+        command = [sys.executable, '-c', 'import sys; sys.exit(3)']
+        with self.assertRaises(subprocess.CalledProcessError):
+            run_program(command)
+        self.assertEqual(run_program(command, check=False).returncode, 3)
+
+    def test_default_time_limit(self):
+        import inspect
+        from resdy.features.external import DEFAULT_PROGRAM_LIMIT, run_program
+        self.assertEqual(DEFAULT_PROGRAM_LIMIT, 100)
+        self.assertEqual(inspect.signature(run_program).parameters['timeout'].default, 100)
+
+    def test_features_do_not_launch_programs_themselves(self):
+        '''
+        No feature file uses subprocess or os.system: a program launched that way has no
+        time limit. external.py is the one place that does.
+        '''
+        folder = os.path.join(os.path.dirname(os.path.abspath(RD.__file__)), 'features')
+        launchers = re.compile(r'import\s+subprocess|from\s+subprocess|subprocess\.\w'
+                               r'|os\.system|os\.popen|os\.spawn|os\.exec')
+        offenders = []
+        for name in sorted(os.listdir(folder)):
+            if not name.endswith('.py') or name == 'external.py':
+                continue
+            with open(os.path.join(folder, name), encoding='utf-8') as handle:
+                for number, line in enumerate(handle, start=1):
+                    if launchers.search(line):
+                        offenders.append(f'{name}:{number}')
+        self.assertEqual(offenders, [], 'use run_program from external.py in these lines')
+
+    def test_features_with_a_program_take_program_timeout(self):
+        import ast
+        folder = os.path.join(os.path.dirname(os.path.abspath(RD.__file__)), 'features')
+        for name in ('PROPKA.py', 'PKAANI.py', 'LEGOLAS.py'):
+            with open(os.path.join(folder, name), encoding='utf-8') as handle:
+                tree = ast.parse(handle.read())
+            arguments = []
+            for node in ast.walk(tree):
+                if isinstance(node, ast.FunctionDef) and node.name == '__init__':
+                    arguments = [a.arg for a in node.args.args]
+            self.assertIn('program_timeout', arguments, name)
+
+    @unittest.skipUnless(_backend_available('propka'), 'propka is not installed')
+    def test_propka_over_its_time_limit_is_listed(self):
+        '''
+        PROPKA with a time limit it cannot meet: the value is missing, the reason is in the
+        table of unmeasured structures, and the other feature is measured.
+        '''
+        outdir = tempfile.mkdtemp(prefix='resdy_test_')
+        try:
+            shutil.copytree(os.path.join('demo', 'curated'), os.path.join(outdir, 'curated'))
+            df = pd.read_csv(os.path.join('demo', 'proteins.csv'))
+            df = df[df['PDB_Code'] == '1A6M']
+            M = RD.Measure(df_input=df, outdir=outdir,
+                           features_dict={'propka': {'program_timeout': 0.01}, 'sasa': {}},
+                           include_modified=False, cache_policy='always')
+            M.measure_data()
+
+            self.assertTrue(M.df['propka'].isna().all())
+            self.assertTrue(M.df['sasa'].notna().all())
+            table = pd.read_csv(os.path.join(outdir, 'unmeasured_pdb_files.csv'))
+            self.assertEqual(len(table), len(set(M.df['PDB_Code'])))
+            self.assertEqual(set(table['Feature']), {'propka'})
+            for reason in table['Reason']:
+                self.assertIn('timed out', reason)
+        finally:
+            shutil.rmtree(outdir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

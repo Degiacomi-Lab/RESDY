@@ -1,8 +1,8 @@
 import re
 import os
-import subprocess
 import pandas as pd
 from .error_reporting import report_error_to_file
+from .external import DEFAULT_PROGRAM_LIMIT, run_program
 
 
 class PKAANI():
@@ -24,7 +24,8 @@ class PKAANI():
                                 'modified_codes': ['LYE', 'KCX'],
                                 'atom_select_names_nonmod': ['NZ'],
                                 'atom_select_names_modified': ['NZ', 'N07']},
-                 error_filename = 'measure_errors.txt'):
+                 error_filename = 'measure_errors.txt',
+                 program_timeout=DEFAULT_PROGRAM_LIMIT):
         '''
         Setup the PKA class as required. Take input on which method to use and if to include
         modified structures.
@@ -44,8 +45,13 @@ class PKAANI():
         :param error_filename: Name of the text file passed through from overall measures to write
             any errors from calculating features out to.
         :type error_filename: str
+        :param program_timeout: Seconds the external program may run on one structure. At the
+            limit the program is ended and the feature has no value for that structure.
+            None means no limit.
+        :type program_timeout: int, float, None
         '''
         self.include_modified = include_modified
+        self.program_timeout = program_timeout
         self.aa_properties = aa_properties
         self.error_filename = error_filename
         if self.error_filename != 'no_record':
@@ -79,7 +85,7 @@ class PKAANI():
         test_path = pdb_path + '_pka.log'
         if not os.path.isfile(test_path):
             try:
-                _ = subprocess.run(['pkaani', '-i', path], check=True)
+                run_program(['pkaani', '-i', path], timeout=self.program_timeout)
             except Exception as e:
                 print(e)
                 if "[Errno 2] No such file or directory: 'pkaani'" == str(e):

@@ -10,7 +10,7 @@ __all__ = []
 unavailable = {}
 
 feature_folder = os.path.dirname(os.path.abspath(__file__))
-scripts_to_ignore = ['FEATURE.py', '__init__.py', 'error_reporting.py']
+scripts_to_ignore = ['FEATURE.py', '__init__.py', 'error_reporting.py', 'external.py']
 feat_folder_scripts = [a for a in os.listdir(feature_folder) if a not in scripts_to_ignore
                        and a.endswith('.py')
                        and (os.path.isfile(os.path.join(feature_folder, a)))]

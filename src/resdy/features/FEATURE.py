@@ -8,6 +8,10 @@ class FEATURE():
     '''
     Example class for adding your own features into the codebase. To allow the measuring parent
     script to pick it up, please ensure that the class name is the same as the filename.
+
+    A feature whose value comes from an external program launches it with ``run_program``
+    from ``external.py``, which ends the program at a time limit, and not with
+    ``subprocess`` directly. The FAQ of the documentation has a worked example.
     '''
     SUPPORTED_RESIDUES = {'LYS', 'ARG', 'HIS'}
     RESIDUE_KWARGS = {'HIS': {'cutoff': 6.0}}

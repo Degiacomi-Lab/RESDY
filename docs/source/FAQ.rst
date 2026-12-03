@@ -95,6 +95,72 @@ Saved as ``resdy/features/NEIGHBOURS.py``, it is then used like any shipped feat
 ``include_modified``.
 
 
+How do I add a feature that runs an external program?
+-----------------------------------------------------
+
+When the value comes from a program outside Python, launch the program with ``run_program``
+from ``resdy/features/external.py``, and not with ``subprocess`` directly. ``run_program``
+waits for the program and ends it if it runs longer than its time limit, so a program that
+hangs costs one missing value and not the run. Give the constructor a ``program_timeout``
+argument, so that the user can change the limit. The feature stays in its own file, as any
+other.
+
+.. code-block:: python
+
+    import os
+    import pandas as pd
+    from .external import DEFAULT_PROGRAM_LIMIT, run_program
+
+
+    class MYSCORE():
+        '''
+        A score per residue, computed by the external program ``myscore``.
+        '''
+
+        def __init__(self, include_modified=False,
+                     aa_properties=None,
+                     error_filename='measure_errors.txt',
+                     program_timeout=DEFAULT_PROGRAM_LIMIT):
+            self.include_modified = include_modified
+            self.aa_properties = aa_properties
+            self.error_filename = error_filename
+            self.program_timeout = program_timeout
+
+        def calculate(self, path, M=None):
+            out_path = os.path.splitext(path)[0] + '_myscore.csv'
+
+            # raises an error if the program is not installed, ends with an error code,
+            # or reaches the time limit
+            run_program(['myscore', '--in', path, '--out', out_path],
+                        timeout=self.program_timeout)
+
+            scores = pd.read_csv(out_path)      # columns: chain, resid, score
+            os.remove(out_path)
+            return pd.DataFrame({'Chain': scores['chain'],
+                                 'Resid': scores['resid'],
+                                 'myscore': scores['score']})
+
+The limit is 100 seconds unless the user gives another one::
+
+    M = RD.Measure(df_input=df, features_dict={'myscore': {'program_timeout': 300}})
+
+The shipped features ``propka``, ``pkaani`` and ``legolas`` take ``program_timeout`` in the
+same way.
+
+Three points to keep in mind:
+
+* Let the error of ``run_program`` leave ``calculate``, as above. ``Measure`` then leaves the
+  value of that structure missing, writes a row with the reason to
+  ``unmeasured_pdb_files.csv``, and goes on to the next feature.
+* Keep ``program_timeout`` below the ``parallel_timeout`` of the measurement. Otherwise the
+  worker is stopped first, the whole structure is lost, and the program is left running.
+* Any option of ``subprocess.run`` can be given to ``run_program``, for example ``cwd=`` or
+  ``stdout=``. A test of the repository fails if a feature file uses ``subprocess`` itself.
+
+``run_program`` ends the program it launched. If that program starts programs of its own,
+those are not ended with it.
+
+
 How do I pass parameters to a feature?
 --------------------------------------
 

@@ -1,10 +1,10 @@
 import sys
 import os
 import shutil
-import subprocess
 import pandas as pd
 import biobox as bb
 from .error_reporting import report_error_to_file
+from .external import DEFAULT_PROGRAM_LIMIT, run_program
 
 
 class LEGOLAS():
@@ -18,7 +18,8 @@ class LEGOLAS():
                                 'atom_select_names_nonmod': ['NZ'],
                                 'atom_select_names_modified': ['NZ', 'N07']},
                  error_filename = 'measure_errors.txt',
-                 cache_policy='auto'):
+                 cache_policy='auto',
+                 program_timeout=DEFAULT_PROGRAM_LIMIT):
         '''
         Initialise the legolas nmr calculation class
 
@@ -41,6 +42,10 @@ class LEGOLAS():
             than curated pdb file, 'always' - always run propka, 'never' - always take previous
             run if it exists
         :type cache_policy: str
+        :param program_timeout: Seconds the external program may run on one structure. At the
+            limit the program is ended and the feature has no value for that structure.
+            None means no limit.
+        :type program_timeout: int, float, None
         '''
 
         try:
@@ -58,6 +63,7 @@ class LEGOLAS():
                             f'will not be able to calculate legolas data. Error: {e}') from e
 
         self.outdir = outdir
+        self.program_timeout = program_timeout
         self.include_modified = include_modified
         self.aa_properties = aa_properties
         self.error_filename = error_filename
@@ -167,9 +173,9 @@ class LEGOLAS():
                 pdb_absolute_path = os.path.join(os.getcwd(), path)
                 result_filename = path.split(f'{os.sep}')[-1].split('.')[0] + '_cs.csv'
             if not reuse_legolas:
-                subprocess.run([sys.executable, self.legolas_prog,
-                                pdb_absolute_path, '-atype', 'N'],
-                               check=True)
+                run_program([sys.executable, self.legolas_prog,
+                             pdb_absolute_path, '-atype', 'N'],
+                            timeout=self.program_timeout)
             else:
                 result_filename = os.path.join(self.legolas_output_path, result_filename)
             df_nmr = pd.read_csv(result_filename)
