@@ -3,14 +3,18 @@ A feature for the tests of the measurement, which can be told to fail in a chose
 chosen structure file. It lives in its own module so that the worker processes of a
 parallel run can import it.
 
-The environment variable RESDY_FAKE_FEATURE holds a JSON dictionary from the name of a
-structure file, without its extension, to one of:
+The file fake_feature.json, in the folder of the structure files, holds a JSON dictionary
+from the name of a structure file, without its extension, to one of the words below. The
+instructions are in a file, and not in an environment variable, because the workers of a
+parallel run do not all see the environment of the test: with the 'forkserver' start
+method they have the environment of the moment the server was started.
 
 - 'sleep': the feature does not return, so the worker reaches its time limit
 - 'raise': the feature raises a ValueError
 - 'empty': the feature returns a table with no rows
 
-On any other file it returns the value 1.0 for every lysine.
+On any other file, or when there is no fake_feature.json, it returns the value 1.0 for
+every lysine.
 '''
 import json
 import os
@@ -19,9 +23,37 @@ import pandas as pd
 import biobox as bb
 
 
+INSTRUCTIONS_FILE = 'fake_feature.json'
+
+
+def tell(folder, actions):
+    '''
+    Say what the fake feature does on the structure files of a folder.
+
+    :param folder: the folder of the structure files.
+    :param actions: dictionary from the name of a structure file, without its extension, to
+        'sleep', 'raise' or 'empty'.
+    '''
+    with open(os.path.join(folder, INSTRUCTIONS_FILE), 'w') as handle:
+        json.dump(actions, handle)
+
+
+def forget(folder):
+    '''
+    Remove the instructions of a folder: the fake feature then returns values for every file.
+    '''
+    path = os.path.join(folder, INSTRUCTIONS_FILE)
+    if os.path.exists(path):
+        os.remove(path)
+
+
 def calculate(path, M=None):
     stem = os.path.splitext(os.path.basename(path))[0]
-    actions = json.loads(os.environ.get('RESDY_FAKE_FEATURE', '{}'))
+    actions = {}
+    instructions = os.path.join(os.path.dirname(path), INSTRUCTIONS_FILE)
+    if os.path.exists(instructions):
+        with open(instructions) as handle:
+            actions = json.load(handle)
     action = actions.get(stem, '')
 
     if action == 'sleep':

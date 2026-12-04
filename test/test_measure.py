@@ -492,9 +492,8 @@ class Test_Measure(unittest.TestCase):
         n_files_1a6m = len([f for f in os.listdir(curated)
                             if f.startswith('1A6M') and f.endswith('.pdb')]) - 1
 
-        os.environ['RESDY_FAKE_FEATURE'] = json.dumps({'1A6M-alt1A': 'sleep',
-                                                       '1A6M-alt1B': 'raise',
-                                                       '13LD-alt1A': 'empty'})
+        fake_features.tell(curated, {'1A6M-alt1A': 'sleep', '1A6M-alt1B': 'raise',
+                                     '13LD-alt1A': 'empty'})
         try:
             M = RD.Measure(df_input=df, outdir=self.outdir, features_dict={'sasa': {}},
                            parallel=True, parallel_timeout=30, activate_log=True,
@@ -502,7 +501,7 @@ class Test_Measure(unittest.TestCase):
             fake_features.add_to(M)
             M.measure_data()
         finally:
-            del os.environ['RESDY_FAKE_FEATURE']
+            fake_features.forget(curated)
             self._close_log()
 
         table = self._unmeasured()
@@ -638,12 +637,12 @@ class Test_Measure(unittest.TestCase):
             return M
 
         try:
-            os.environ['RESDY_FAKE_FEATURE'] = json.dumps({'1A6M-alt1B': 'raise'})
+            fake_features.tell(curated, {'1A6M-alt1B': 'raise'})
             try:
                 M = new_measure()
                 M.measure_data()
             finally:
-                del os.environ['RESDY_FAKE_FEATURE']
+                fake_features.forget(curated)
             n_frames = self._frames_in_log()
             first_table = self._unmeasured()
             self.assertEqual(n_frames, len(set(M.df['PDB_Code'])))
@@ -736,13 +735,12 @@ class Test_Measure(unittest.TestCase):
             return M
 
         try:
-            os.environ['RESDY_FAKE_FEATURE'] = json.dumps({'1A6M-alt1A': 'sleep',
-                                                           '1A6M-alt1B': 'raise'})
+            fake_features.tell(curated, {'1A6M-alt1A': 'sleep', '1A6M-alt1B': 'raise'})
             try:
                 M = new_measure()
                 M.measure_data()
             finally:
-                del os.environ['RESDY_FAKE_FEATURE']
+                fake_features.forget(curated)
 
             table = self._unmeasured()
             rows = {(r['Uniprot_Entry'], r['PDB_Code'], r['Feature']): r['Reason']
