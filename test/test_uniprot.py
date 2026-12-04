@@ -17,28 +17,34 @@ class Test_Uniprot(unittest.TestCase):
         self.demo_csv = f'demo{os.sep}demo_input.csv'
 
     def test_organism_funcs(self):
+        print('-> Testing functions associated with organisms')
+        print('-> Testing counting organism proteins')
         tot_review = self.UP.count_organism_proteins(code='UP000007445', reviewed_only=True)
         tot_all = self.UP.count_organism_proteins(code='UP000007445', reviewed_only=False)
         self.assertEqual(int(tot_review), 4)
         self.assertEqual(int(tot_all), 5)
 
+        print('-> Testing extracting the organism proteins')
         codes_review = self.UP.get_organism_proteins(code='UP000007445', reviewed_only=True)
         codes_all = self.UP.get_organism_proteins(code='UP000007445', reviewed_only=False)
         self.assertEqual(len(codes_review), 4)
         self.assertEqual(len(codes_all), 5)
 
+        print('-> Testing creating the dataframe of proteins ready for protein.py')
         self.UP.from_organism(code='UP000007445', reviewed_only=True)
         self.assertEqual(len(self.UP.df), 4)
         self.UP.from_organism(code='UP000007445', reviewed_only=False)
         self.assertEqual(len(self.UP.df), 5)
 
     def test_get_protein_data(self):
+        print('-> Testing getting protein data functions')
         self.UP.get_protein_data('P09167')
         self.UP.get_protein_data('P0CG48', '2MWS')
 
         self.UP.from_csv_file(csv_file=self.demo_csv)
 
     def test_get_org_details(self):
+        print('-> Testing extracting organism details for Uniprot codes given')
         org_out = self.UP.get_pdb_organism_details('1UBQ')
         expected_org_dets = {'Organism_Name': 'Homo sapiens', 'Organism_TaxID': '9606'}
         self.assertTrue(org_out == expected_org_dets)
@@ -51,6 +57,7 @@ class Test_Uniprot(unittest.TestCase):
         self.assertEqual(list(self.UP.df['Organism_TaxID'].unique()), ['644'])
 
     def test_auxiliary(self):
+        print('-> Testing auxiliary functions within uniprot.py')
         self.UP.from_csv_file(csv_file=self.demo_csv)
 
         self.UP.filter_by_technique(list_of_techniques=['X-ray'])
@@ -61,6 +68,7 @@ class Test_Uniprot(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(self.outdir, 'potential_proteins.csv')))
 
     def test_GO_data(self):
+        print('-> Testing functionality with extracting and setting up analysis of GO terms over Uniprot codes given')
         test_uniprots = ['P40616', 'P02185', 'Q16825', 'P0CG48', 'P10724']
         self.UP.GO_get_data(uniprot=test_uniprots)
         test_df = pd.read_csv(f'{self.outdir}{os.sep}measures.csv')

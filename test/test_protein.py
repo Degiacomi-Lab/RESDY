@@ -51,6 +51,7 @@ class Test_Protein(unittest.TestCase):
         self.assertEqual(sum(l.startswith('TER') for l in lines), n_chains)
 
     def test_downloads(self):
+        print('-> Testing downloading PDB and FASTA files')
         self.PDB.download_pdb('1PAE')
         self.assertTrue(os.path.isfile(f'{self.outdir}{os.sep}conformations{os.sep}1PAE.pdb'))
 
@@ -59,6 +60,7 @@ class Test_Protein(unittest.TestCase):
 
     def test_clean_split_rmv_KCXmut(self):
         # test KCX to LYS mutation
+        print('-> Testing changing KCX to LYS')
         self.PDB.clean_and_split_pdb('3Q7V', 'Q7WU28')
         self.assertTrue(os.path.isfile(f'{self.outdir}{os.sep}curated{os.sep}3Q7V-alt1A.pdb'))
         M_13ld = bb.Molecule(f'{self.outdir}{os.sep}curated{os.sep}3Q7V-alt1A.pdb')
@@ -66,6 +68,7 @@ class Test_Protein(unittest.TestCase):
 
     def test_clean_split_keep_KCXmut(self):
         # test keeping the KCX mutation
+        print('-> Testing keeping the KCX modification')
         PDB = RD.PDB(outdir=self.outdir,
                     gap=self.gap,
                     parallel=self.parallel,
@@ -84,6 +87,7 @@ class Test_Protein(unittest.TestCase):
 
     def test_clean_split_rmv_SECmut(self):
         # test SEC to CYS mutation
+        print('-> Testing changing SEC to CYS')
         self.PDB.clean_and_split_pdb('1PAE', 'P22887')
         self.assertTrue(os.path.isfile(f'{self.outdir}{os.sep}curated{os.sep}1PAE-alt-1.pdb'))
         M_1pae = bb.Molecule(f'{self.outdir}{os.sep}curated{os.sep}1PAE-alt-1.pdb')
@@ -92,6 +96,7 @@ class Test_Protein(unittest.TestCase):
 
     def test_clean_split_keep_SECmut(self):
         # test keeping the SEC mutation
+        print('-> Testing keeping the SEC mutation')
         PDB = RD.PDB(outdir=self.outdir,
                     gap=self.gap,
                     parallel=self.parallel,
@@ -110,6 +115,7 @@ class Test_Protein(unittest.TestCase):
 
     def test_clean_split_rmv_MSEmut(self):
         # test MSE to MET mutation
+        print('-> Testing changing MSE to MET')
         self.PDB.clean_and_split_pdb('1A8O', 'P12497')
         self.assertTrue(os.path.isfile(f'{self.outdir}{os.sep}curated{os.sep}1A8O-alt-1.pdb'))
         M_1a8o = bb.Molecule(f'{self.outdir}{os.sep}curated{os.sep}1A8O-alt-1.pdb')
@@ -118,6 +124,7 @@ class Test_Protein(unittest.TestCase):
 
     def test_clean_split_keep_MSEmut(self):
         # test keeping the MSE mutation in the structure
+        print('-> Testing keeping MSE mutation')
         PDB = RD.PDB(outdir=self.outdir,
             gap=self.gap,
             parallel=self.parallel,
@@ -134,6 +141,7 @@ class Test_Protein(unittest.TestCase):
 
     def test_clean_split_keepallmod(self):
         # test the 'all' flag in keep_modifications
+        print('-> Testing keeping all modifications in structure')
         PDB = RD.PDB(outdir=self.outdir,
             gap=self.gap,
             parallel=self.parallel,
@@ -153,6 +161,7 @@ class Test_Protein(unittest.TestCase):
         every residue resname in path has its sulfur named sulfur, none is named S, and the
         sulfur keeps the deposited coordinates (occupancy above 0)
         '''
+        print('-> Testing that sulfur atoms have been correctly renamed')
         M = bb.Molecule(path)
         d = M.data[M.data['resname'] == resname]
         self.assertGreater(len(d), 0)
@@ -163,27 +172,32 @@ class Test_Protein(unittest.TestCase):
 
     def test_clean_split_modelsplit(self):
         # test splitting of models
+        print('-> Testing splitting of models')
         self.PDB.clean_and_split_pdb('1A6M', 'Q13351')
         self.assertTrue(os.path.isfile(f'{self.outdir}{os.sep}curated{os.sep}1A6M-alt1A.pdb'))
 
     def test_clean_split_rotamersplit(self):
         # test splitting rotamers
+        print('-> Testing splitting of rotamers')
         self.PDB.clean_and_split_pdb('1A6M', 'P02185')
         self.assertTrue(os.path.isfile(f'{self.outdir}{os.sep}curated{os.sep}1A6M-alt1A.pdb'))
 
     def test_clean_split_renumbering(self):
         # test renumbering residues with canonical uniprot sequence
+        print('-> Testing renumbering a protein post curation back to canonical uniprot sequence')
         self.PDB.clean_and_split_pdb('3DBJ', 'P50030', chains=['A', 'C', 'E', 'G'])
         self.assertTrue(os.path.isfile(f'{self.outdir}{os.sep}curated{os.sep}3DBJ-alt-1.pdb'))
 
     def test_clean_split_generalmod(self):
         #  test removal of modified residue
+        print('-> Testing removal of modified residue')
         self.PDB.clean_and_split_pdb('2MWS', 'P0CG48')
         self.assertTrue(os.path.isfile(f'{self.outdir}{os.sep}curated{os.sep}2MWS-alt-1.pdb'))
         M_2mws = bb.Molecule(f'demo{os.sep}curated{os.sep}2MWS-alt-1.pdb')
         self.assertFalse(any(a in ['UNK', '3X9'] for a in list(M_2mws.data['resname'].unique())))
 
     def test_nmr_conformer_selection_all(self):
+        print('-> Testing keeping all nmr conformers')
         PDB = RD.PDB(outdir=self.outdir,
             gap=self.gap,
             parallel=self.parallel,
@@ -199,6 +213,7 @@ class Test_Protein(unittest.TestCase):
                               if re.match('2MWS-alt-*..pdb', a)]), 8)
 
     def test_nmr_conformer_selection_all_capped(self):
+        print('-> Testing keeping the first 2 nmr conformers')
         PDB = RD.PDB(outdir=self.outdir,
             gap=self.gap,
             parallel=self.parallel,
@@ -215,6 +230,7 @@ class Test_Protein(unittest.TestCase):
                               if re.match('2MWS-alt-*..pdb', a)]), 2)
 
     def test_nmr_conformer_selection_representative(self):
+        print('-> Testing keeping only the representative nmr conformer')
         PDB = RD.PDB(outdir=self.outdir,
             gap=self.gap,
             parallel=self.parallel,
@@ -230,6 +246,7 @@ class Test_Protein(unittest.TestCase):
                               if re.match('2MWS-alt-*..pdb', a)]), 1)
 
     def test_nmr_conformer_selection_list(self):
+        print('-> Testing keeping nmr conformers from list of ints')
         PDB = RD.PDB(outdir=self.outdir,
             gap=self.gap,
             parallel=self.parallel,
@@ -244,6 +261,7 @@ class Test_Protein(unittest.TestCase):
                             for a in [1,3]))
 
     def test_rotamer_selection_all(self):
+        print('-> Testing keeping all rotamers')
         # test keeping all available rotamers from the pdb structure
         PDB = RD.PDB(outdir=self.outdir,
                     gap=self.gap,
@@ -261,6 +279,7 @@ class Test_Protein(unittest.TestCase):
         self._check_single_conformer(f'{self.outdir}{os.sep}conformations{os.sep}3Q7V-alt1B.pdb')
 
     def test_rotamer_selection_first(self):
+        print('-> Testing keeping only the first rotamer')
         # test keeping only the first rotamer from the pdb structure
         PDB = RD.PDB(outdir=self.outdir,
                     gap=self.gap,
@@ -277,6 +296,7 @@ class Test_Protein(unittest.TestCase):
         self._check_single_conformer(f'{self.outdir}{os.sep}conformations{os.sep}3Q7V-alt1A.pdb')
 
     def test_rotamer_selection_highest_occupancy(self):
+        print('-> Testing keeping the rotamer of only the highest occupancy')
         # test keeping only the first rotamer from the pdb structure
         PDB = RD.PDB(outdir=self.outdir,
                     gap=self.gap,
@@ -296,6 +316,7 @@ class Test_Protein(unittest.TestCase):
         self.assertEqual(int(df_geometry['n_clashes'].max()), 0)
 
     def test_rotamer_selection_is_per_residue(self):
+        print('-> Testing that rotamer selection is per residue')
         # a file with two chains: A1 has alternates A (0.30) and B (0.70), A2 has none, B1 has
         # alternates B (0.60) and C (0.40) only, B2 has A (0.50) and B (0.50)
         def atom(serial, name, alt, chain, resid, x, occ):
@@ -340,6 +361,7 @@ class Test_Protein(unittest.TestCase):
                               'TEST-alt1C.pdb': [3.0, 5.0]})
 
     def test_get_prot_org(self):
+        print('-> Testing extracting the organism information for a protein')
         shutil.copyfile(os.path.join('demo', 'curated', 'AF-P40616-F1-model_v6.pdb'),
                         os.path.join(self.outdir, 'curated', 'AF-P40616-F1-model_v6.pdb'))
         f = f'{self.outdir}{os.sep}curated{os.sep}AF-P40616-F1-model_v6.pdb'
@@ -348,6 +370,7 @@ class Test_Protein(unittest.TestCase):
         self.assertTrue(org_dets == expected_dets)
 
     def test_capped_vs_charged(self):
+        print('-> Testing capped vs charged options for sorting terminal ends for minimisation')
         for meth in ['capped', 'charged']:
             PDB = RD.PDB(outdir=self.outdir,
                         gap=self.gap,
@@ -371,6 +394,7 @@ class Test_Protein(unittest.TestCase):
 
     def _curate_1a6m(self, **kwargs):
         '''Curate 1A6M (HEM, waters, SO4, OXY; one chain, no gaps) under a policy.'''
+        print('-> Testing curation of 1A6M')
         out = tempfile.mkdtemp(prefix='resdy_het_')
         P = RD.PDB(outdir=out, gap=10, parallel=False, minimise_strucs=None, **kwargs)
         P.clean_and_split_pdb('1A6M', 'P02185', chains=[])
@@ -379,6 +403,7 @@ class Test_Protein(unittest.TestCase):
         return P, out, os.path.join(out, 'curated', f)
 
     def test_hetatm_default_keeps_nothing(self):
+        print('-> Testing default method of keeping no hetatoms')
         P, out, f = self._curate_1a6m()
         try:
             self.assertFalse(P.include_hetatm)
@@ -387,6 +412,7 @@ class Test_Protein(unittest.TestCase):
             shutil.rmtree(out, ignore_errors=True)
 
     def test_hetatm_keep_waters(self):
+        print('-> Testing keeping waters')
         P, out, f = self._curate_1a6m(keep_waters=True)
         try:
             self.assertTrue(P.include_hetatm)
@@ -397,6 +423,7 @@ class Test_Protein(unittest.TestCase):
             shutil.rmtree(out, ignore_errors=True)
 
     def test_hetatm_keep_named_ligand(self):
+        print('-> Testing keeping ligands')
         P, out, f = self._curate_1a6m(keep_ligands=('HEM',))
         try:
             counts = self._hetatm_counts(f)
@@ -407,6 +434,7 @@ class Test_Protein(unittest.TestCase):
             shutil.rmtree(out, ignore_errors=True)
 
     def test_hetatm_keep_all(self):
+        print('-> Testing keeping all hetatoms')
         P, out, f = self._curate_1a6m(keep_ligands='all', keep_waters=True)
         try:
             counts = self._hetatm_counts(f)
@@ -417,6 +445,7 @@ class Test_Protein(unittest.TestCase):
 
     def test_include_hetatm_is_backwards_compatible(self):
         '''include_hetatm=True must mean what it always documented: keep metal ions.'''
+        print('-> Testing include_hetatm is backwards compatible')
         from resdy.protein import DEFAULT_KEPT_IONS
         P = RD.PDB(outdir=self.outdir, gap=10, include_hetatm=True, minimise_strucs=None)
         self.assertEqual(P.keep_ions, DEFAULT_KEPT_IONS)
@@ -425,6 +454,7 @@ class Test_Protein(unittest.TestCase):
 
     def test_auxiliary(self):
         # test all other random functions from protein class
+        print('-> Testing all other auxiliary functions of protein class')
         if not os.path.exists(f'{self.outdir}{os.sep}curated{os.sep}13LD-alt1A.pdb'):
             self.PDB.clean_and_split_pdb('13LD', 'P10724')
         self.PDB.rewrite_pdb(path=f'{self.outdir}{os.sep}curated{os.sep}13LD-alt1A.pdb')
@@ -433,9 +463,11 @@ class Test_Protein(unittest.TestCase):
         self.PDB.load_state(fname=f'demo{os.sep}proteins.csv',
                             outdir=self.outdir,
                             PDB_only=self.PDB_only)
-        self.PDB.df = pd.DataFrame(columns=['Uniprot_Entry', 'PDB_Code', 'Method', 'Resolution', 'Chains'])
+        self.PDB.df = pd.DataFrame(columns=['Uniprot_Entry', 'PDB_Code', 'Method',
+                                            'Resolution', 'Chains'])
 
     def test_gathering(self):
+        print('-> Testing full gathering and curation of proteins')
         UP = RD.Uniprot()
         UP.from_csv_file(f'{self.outdir}{os.sep}demo_input.csv')
 

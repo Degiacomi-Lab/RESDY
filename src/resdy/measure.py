@@ -1406,7 +1406,7 @@ class Measure(object):
         self.df = log_to_df
         print('>> Data recovered from log file')
         print(f'>> Number of measurements read: {len(log_to_df)}')
-        log_to_df.to_csv('test.csv')
+
         return log_to_df
 
 
@@ -1438,7 +1438,6 @@ class Measure(object):
 
         # remove the last protein from list incase it wasn't completed fully
         measured_proteins = list(self.df['Uniprot_Entry'])
-        print(self.df)
         if measured_proteins:
             final_protein = measured_proteins[-1]
             proteins_completed = list(set(measured_proteins))

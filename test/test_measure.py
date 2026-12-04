@@ -51,7 +51,7 @@ class Test_Measure(unittest.TestCase):
     def test_full_standardtrack_series(self):
         # test full setup of measures class
         # standard track
-        print('-> Testing full setup')
+        print('-> Testing full setup, standard track, series')
         M = RD.Measure(df_input=self.df_prot[:2],
                         outdir=self.outdir,
                         features_dict=self.features_dict,
@@ -66,7 +66,7 @@ class Test_Measure(unittest.TestCase):
     def test_full_standardtrack_parallel(self):
         # test full setup of measures class
         # standard track
-        print('-> Testing full setup')
+        print('-> Testing full setup, standard track, parallel')
         M = RD.Measure(df_input=self.df_prot[:2],
                         outdir=self.outdir,
                         features_dict=self.features_dict,
@@ -81,7 +81,7 @@ class Test_Measure(unittest.TestCase):
     def test_full_standardtrack_parallel_big_prot_mode(self):
         # test full setup of measures class
         # standard track, big protein mode
-        print('-> Testing full setup')
+        print('-> Testing full setup, standard track, parallel, big protein mode')
         M = RD.Measure(df_input=self.df_prot[:2],
                         outdir=self.outdir,
                         features_dict=self.features_dict,
@@ -96,6 +96,7 @@ class Test_Measure(unittest.TestCase):
 
     def test_full_pdbonly_series(self):
         # pdb only
+        print('-> Testing full setup, PDB only track, series')
         M = RD.Measure(df_input=self.df_pdb_only_test[:2],
                         outdir=self.outdir,
                         features_dict=self.features_dict,
@@ -109,6 +110,7 @@ class Test_Measure(unittest.TestCase):
 
     def test_full_pdbonly_series_cpuonly(self):
         # pdb only, cpu only
+        print('-> Testing full setup, PDB only track, series, cpu only')
         M = RD.Measure(df_input=self.df_pdb_only_test[:2],
                         outdir=self.outdir,
                         features_dict={'sasa': {}},
@@ -120,6 +122,7 @@ class Test_Measure(unittest.TestCase):
     @unittest.skipUnless(_backend_available('torchani'), 'torchani is not installed')
     def test_full_pdbonly_series_gpuonly(self):
         # pdb only, gpu only
+        print('-> Testing full setup, PDB only track, series, gpu only')
         M = RD.Measure(df_input=self.df_pdb_only_test[:2],
                         outdir=self.outdir,
                         features_dict={'aev': {}},
@@ -130,6 +133,7 @@ class Test_Measure(unittest.TestCase):
 
     def test_full_pdbonly_parallel(self):
         # pdb only
+        print('-> Testing full setup, PDB only track, parallel')
         M = RD.Measure(df_input=self.df_pdb_only_test[:2],
                         outdir=self.outdir,
                         features_dict=self.features_dict,
@@ -525,6 +529,7 @@ class Test_Flexibility_Built_Atoms(unittest.TestCase):
         shutil.rmtree(self.outdir, ignore_errors=True)
 
     def test_built_atoms_are_ignored(self):
+        print('-> Testing built atoms are ignored when calculating flexibility')
         from resdy.features.FLEXIBILITY import FLEXIBILITY
         import numpy as np
         df = FLEXIBILITY(error_filename='no_record').calculate(self.path).set_index('Resid')
@@ -558,6 +563,7 @@ class Test_Feature_Settings(unittest.TestCase):
 
     def test_multi_anchors(self):
         # test that multiple rows are created when multiple anchor atoms are requested
+        print('-> Testing multiple rows are created when multiple anchor atoms are requested')
         shutil.copyfile(os.path.join('demo', 'proteins.csv'),
                         os.path.join(self.outdir, 'proteins.csv'))
         df = pd.read_csv(os.path.join(self.outdir, 'proteins.csv'))
@@ -569,6 +575,7 @@ class Test_Feature_Settings(unittest.TestCase):
 
 
     def test_settings_are_recorded_and_checked_on_restart(self):
+        print('-> Testing measurements settings are recorded and are checked when restarting')
         import json
         from resdy.measure import MEASURE_SETTINGS_FILE
         df = pd.DataFrame({'PDB_Code': ['1A6M']})
@@ -593,6 +600,7 @@ class Test_Feature_Settings(unittest.TestCase):
 
     def test_sasa_cut_out_matches_the_whole_structure(self):
         """At the default probe, the cut-out gives the area computed on the whole structure."""
+        print('-> Testing sasa cut-out gives the area computed on whole structure')
         import biobox as bb
         import numpy as np
         from resdy.features.SASA import SASA
@@ -610,6 +618,7 @@ class Test_Feature_Settings(unittest.TestCase):
         An atom 16 A from NZ, beyond a fixed 15 A cut-out, still occludes part of the side
         chain when the probe is 7 A: the cut-out has to grow with the probe to include it.
         """
+        print('-> Testing sasa cut-out grows when probe size is increased')
         import biobox as bb
         import numpy as np
         from resdy.features.SASA import SASA
@@ -636,6 +645,7 @@ class Test_Feature_Settings(unittest.TestCase):
         self.assertAlmostEqual(got, whole, places=6)
 
     def test_feature_settings_are_validated(self):
+        print('-> Testing that feature settings are validated against possible options')
         from resdy.features.SASA import SASA
         from resdy.features.DAS import DAS
         from resdy.features.FLEXIBILITY import FLEXIBILITY
@@ -649,6 +659,7 @@ class Test_Feature_Settings(unittest.TestCase):
             FLEXIBILITY(outlier_z=0)
 
     def test_das_half_sphere_kwargs_are_used(self):
+        print('-> Testing kwargs given to das are used')
         from resdy.features.DAS import DAS
         coarse = DAS(error_filename='no_record').calculate(self.SOURCE)['das']
         fine = DAS(error_filename='no_record',
@@ -656,6 +667,7 @@ class Test_Feature_Settings(unittest.TestCase):
         self.assertGreater(fine.sum(), coarse.sum())
 
     def test_flexibility_raw_b_factors_and_flat_column(self):
+        print('-> Testing flexibility raw beta factors')
         import numpy as np
         from resdy.features.FLEXIBILITY import FLEXIBILITY
         raw = FLEXIBILITY(error_filename='no_record', normalise=False).calculate(self.SOURCE_CURATE)
@@ -678,6 +690,7 @@ class Test_Feature_Settings(unittest.TestCase):
         self.assertGreater(out['flexibility'].notna().sum(), 0)
 
     def test_aev_cutoff_beyond_model_radius_changes_nothing(self):
+        print('-> Testing that putting the aev cutoff larger than the radius doesn\'t change anything')
         try:
             from resdy.features.AEV import AEV
             default = AEV(error_filename='no_record')

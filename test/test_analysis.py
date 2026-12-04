@@ -31,6 +31,7 @@ class Test_Analysis(unittest.TestCase):
         shutil.rmtree(self.outdir, ignore_errors=True)
 
     def test_auxiliary(self):
+        print('-> Testing auxiliary functions within analysis.py')
         df_spec = self.A.get_data(uniprot_entry='P02185',
                                   resid=17)
         self.assertEqual(len(df_spec), 4)
@@ -47,11 +48,13 @@ class Test_Analysis(unittest.TestCase):
                                                upper=14)
 
     def test_remove_unimportant_resids(self):
+        print('-> Testing removal of unwanted residues from a measurements csv')
         df_req_res = pd.read_csv(f'demo{os.sep}demo_input.csv')
         df_cut = self.A.remove_not_important_residues(df_req_res).drop_duplicates(subset=['Uniprot_Entry', 'Resid'])
         self.assertEqual(len(df_cut), 5)
 
     def test_add_extra_measures(self):
+        print('-> Testing adding measurements csv files together')
         responses = {'Enter old or new for data to keep: ': 'old'}
         fake_input = Mock(side_effect=responses.get)
 
@@ -61,12 +64,14 @@ class Test_Analysis(unittest.TestCase):
             self.assertEqual(len(self.A.df.drop_duplicates(subset=['Uniprot_Entry'])), 5)
 
     def test_GO_enrichment(self):
+        print('-> Testing analysis GO terms over a measurements csv file')
         df_enrichment = self.A.enrichment_analysis(feature_one = ['propka', 7, 11],
                                                    feature_two = ['sasa', 0, 10],
                                                    uniprot_cnt_cutoff=1)
         self.assertTrue(len(df_enrichment) > 0)
 
     def test_relative_best(self):
+        print('-> Testing extracting relative best rows of a measures csv based on best scenarios for features')
         resp_base = 'Enter bias towards min or max for '
         resp_end = ' (enter "min" or "max"): '
         responses = {f'{resp_base}curvature{resp_end}': 'min'}
@@ -89,6 +94,7 @@ class Test_Analysis(unittest.TestCase):
             self.assertTrue(all(a in df_sub.columns for a in self.features_to_analyse))
 
     def test_plotting(self):
+        print('-> Testing plotting feature histograms and violin plots')
         self.A.plot_feature_histogram(plot_type='single',
                                       feature='depth',
                                       save_name='hist_depth.svg',
@@ -135,6 +141,7 @@ class Test_Analysis(unittest.TestCase):
         self.assertTrue(os.path.exists(os.path.join(self.outdir, 'violin_all_features_all.svg')))
 
     def test_class_labels(self):
+        print('-> Testing adding/removing/managing class labels on a measurements csv')
         if 'class' in self.A.df.columns:
             self.A.df = self.A.df.drop('class')
         label_df = pd.DataFrame({'Uniprot_Entry': ['P02185', 'P02185', 'P02185',
@@ -163,6 +170,7 @@ class Test_Analysis(unittest.TestCase):
                                            (self.A.df['Resid'] == r['Resid'])]), 0)
 
     def test_data_to_ml_measures(self):
+        print('-> Testing converting measures csv file to ML ready data')
         X, y, metadata, feature_names, go_terms = self.A.data_to_ml(self.A.df, output_goterms=True)
         self.assertEqual(len(X), len(y))
         self.assertEqual(set(feature_names), set(self.features_to_analyse))
@@ -174,6 +182,7 @@ class Test_Analysis(unittest.TestCase):
         self.assertEqual(set(metadata['Uniprot_Entry']), set(unis_in_go_terms))
 
     def test_data_to_ml_aggregated(self):
+        print('-> Testing converting aggregated measures csv file to ML ready data')
         df_agg = self.A.aggregate_data()
         agg_suffixes = ['min', 'max']
         feat_agg_names = []
@@ -190,6 +199,7 @@ class Test_Analysis(unittest.TestCase):
         self.assertEqual(set(metadata['Uniprot_Entry']), set(unis_in_go_terms))
 
     def test_aggregate_data_proxy(self):
+        print('-> Testing the proxy aggregate_data function')
         df_agg = self.A.aggregate_data(agg_type='minmaxavg', aev_red_method='pca')
         self.assertTrue(any('_avg' in a for a in df_agg.columns))
         self.assertEqual(len(df_agg), len(df_agg.drop_duplicates(subset=['Uniprot_Entry',
@@ -198,6 +208,7 @@ class Test_Analysis(unittest.TestCase):
             self.A.aggregate_data(features=['propka', 'das', 'sasa'])
 
     def test_collate_metadata(self):
+        print('-> Testing collating metadata files together')
         df_collated = self.A.collate_metadata()
 
         self.assertTrue(os.path.isfile(os.path.join(self.outdir, 'collated_metadata.csv')))
@@ -215,6 +226,7 @@ class Test_Analysis(unittest.TestCase):
         self.assertTrue(relaxed['heavy_atom_rmsd_a'].notna().all())
 
     def test_add_metadata_to_measures(self):
+        print('-> Testing combining metadata files into the measures csv file')
         df_meas_meta = self.A.add_metadata_to_measures()
 
         self.assertTrue(os.path.isfile(os.path.join(self.outdir, 'measures_metadata.csv')))

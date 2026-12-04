@@ -81,6 +81,7 @@ class Test_Minimisation(unittest.TestCase):
         return {l[17:20].strip() for l in open(self._relaxed(stem)) if l.startswith('HETATM')}
 
     def test_defaults_are_recorded(self):
+        print('-> Testing the default settings are recorded correctly')
         defaults = RD.PDB(outdir=self.outdir, minimise_strucs='ALL').minimisation_settings
         self.assertEqual(defaults['forcefield'], list(protein.DEFAULT_FORCEFIELD))
         self.assertEqual(defaults['tolerance_kj_mol_nm'], 10.0)
@@ -100,6 +101,7 @@ class Test_Minimisation(unittest.TestCase):
     def test_relaxed_file_keeps_occupancy_and_b_factor(self):
         # OpenMM writes occupancy 1 and B-factor 0 everywhere; both have to come back from
         # the structure that was minimised, an occupancy of 0 (a built atom) included
+        print('-> Testing that relaxed files keep proper occupancy and beta factor values')
         path = self._path(STRUCTURE)
         lines = open(path).read().splitlines(keepends=True)
         expected, out, n = {}, [], 0
@@ -122,6 +124,7 @@ class Test_Minimisation(unittest.TestCase):
         self.assertEqual(relaxed, expected)
 
     def test_restraints_keep_heavy_atoms_closer_to_input(self):
+        print('-> Testing the applied restraints on minimisation keep heavy atoms closer to input')
         self._pdb().apply_minimisation(STRUCTURE)
         rmsd_free = self._record()['heavy_atom_rmsd_a']
         self._pdb(restrain_heavy_atoms=True, restraint_k=10.0).apply_minimisation(STRUCTURE)
@@ -130,12 +133,14 @@ class Test_Minimisation(unittest.TestCase):
         self.assertLess(record['heavy_atom_rmsd_a'], rmsd_free)
 
     def test_retained_ion_survives_minimisation(self):
+        print('-> Testing the retained ions from curation survive minimisation')
         _write_fragment(self._path(STRUCTURE), zinc=True)
         self._pdb(keep_ions=('ZN',), forcefield=WITH_TIP3P).apply_minimisation(STRUCTURE)
         self.assertEqual(self._record()['status'], 'relaxed')
         self.assertIn('ZN', self._hetatm_resnames())
 
     def test_retained_water_survives_vacuum_minimisation(self):
+        print('-> Testing the retained waters from curation survive minimisation')
         _write_fragment(self._path(STRUCTURE), water=True)
         self._pdb(keep_waters=True,
                   forcefield=('amber14-all.xml', 'amber14/tip3p.xml')).apply_minimisation(STRUCTURE)
@@ -143,6 +148,7 @@ class Test_Minimisation(unittest.TestCase):
         self.assertIn('HOH', self._hetatm_resnames())
 
     def test_invalid_settings_fail_at_construction(self):
+        print('-> Testing that invalid settings fail at start rather than being tried')
         for kwargs in ({'forcefield': 'no_such_forcefield.xml'},
                        {'minimise_tolerance': -1},
                        {'minimise_max_iterations': -5},
@@ -153,6 +159,7 @@ class Test_Minimisation(unittest.TestCase):
                     self._pdb(**kwargs)
 
     def test_kept_waters_skip_implicit_minimisation_and_remove_a_stale_relaxed_file(self):
+        print('-> Testing the kept waters skip minimisation and remove the created relaxed file')
         with open(self._relaxed(), 'w') as fh:
             fh.write('stale\n')
         P = self._pdb(keep_waters=True)
@@ -164,6 +171,7 @@ class Test_Minimisation(unittest.TestCase):
         self.assertIn(STRUCTURE, P.minimisation_skipped)
 
     def test_failure_is_recorded(self):
+        print('-> Testing any failures are recorded')
         with open(self._path('broken'), 'w') as fh:
             fh.write('not a structure\n')
         P = self._pdb()
@@ -173,6 +181,7 @@ class Test_Minimisation(unittest.TestCase):
         self.assertIn('broken', P.minimisation_skipped)
 
     def test_reuse_minimises_again_only_when_needed(self):
+        print('-> Testing that minimisation is only attempted again when something hasn\'t been done before')
         P = self._pdb()
         P.apply_minimisation(STRUCTURE)
         stamp = self._record()['date'], os.path.getmtime(self._relaxed())
@@ -193,6 +202,7 @@ class Test_Minimisation(unittest.TestCase):
         self.assertTrue(os.path.exists(self._relaxed()))
 
     def test_per_call_override_is_recorded_and_not_mistaken_for_current(self):
+        print('-> Testing an override is noted and not read as a current relaxation file')
         P = self._pdb()
         P.apply_minimisation(STRUCTURE, max_iterations=5)
         self.assertEqual(self._record()['settings']['max_iterations'], 5)
@@ -200,11 +210,13 @@ class Test_Minimisation(unittest.TestCase):
         self.assertEqual(self._record()['settings'], P.minimisation_settings)
 
     def test_reuse_minimises_a_structure_with_no_record(self):
+        print('-> Testing minimisation is redone if no record file present')
         self._pdb()._ensure_minimised(STRUCTURE)
         self.assertTrue(os.path.exists(self._relaxed()))
         self.assertEqual(self._record()['status'], 'relaxed')
 
     def test_log_collects_records_and_refills_skipped(self):
+        print('-> Testing the minimisation log collects records')
         self._pdb(keep_waters=True).apply_minimisation(STRUCTURE)
         # a fresh instance stands in for the parent process of a parallel run, which
         # never sees the workers' minimisation_skipped
@@ -232,6 +244,7 @@ class Test_Minimisation_Pipeline(unittest.TestCase):
         shutil.rmtree(self.outdir, ignore_errors=True)
 
     def test_gathering_minimises_af_models(self):
+        print('-> Testing gathering will minimise af models')
         # the first demo entry (P40616) has no PDB code, so it is covered by its AF model.
         # gather_proteins catches minimisation errors, so the record is checked explicitly.
         shutil.copyfile(os.path.join('demo', 'demo_input.csv'),
@@ -254,6 +267,7 @@ class Test_Minimisation_Pipeline(unittest.TestCase):
             os.path.join(self.outdir, 'curated', f'{stem}_relaxed.pdb')))
 
     def test_minimisation_skipped_when_waters_kept(self):
+        print('-> Testing that minimisation is skipped when waters are present')
         P = RD.PDB(outdir=self.outdir, gap=10, parallel=False,
                    keep_waters=True, minimise_strucs='ALL')
         P.clean_and_split_pdb('1A6M', 'P02185', chains=[])

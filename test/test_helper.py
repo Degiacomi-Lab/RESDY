@@ -6,9 +6,11 @@ from resdy import helper
 
 class Test_Helper(unittest.TestCase):
     def test_download_tool(self):
+        print('-> Testing getting the download tool')
         tool = helper.get_download_tool()
 
     def test_require_biobox(self):
+        print('-> Testing require biobox')
         # biobox before 2.0 has no Xlink.get_half_sphere, which DAS calls
         module = lambda version: type('biobox', (), {'__version__': version})
         for old in ('1.1.5', '1.1.4', '1.0.2', '0.9'):

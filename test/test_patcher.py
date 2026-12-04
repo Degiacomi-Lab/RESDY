@@ -43,6 +43,7 @@ class Test_Patcher(unittest.TestCase):
         return {c: np.mean(v, axis=0) for c, v in pts.items()}
 
     def test_patcher_pipeline(self):
+        print('-> Testing the full patcher pipeline')
         pdb = f"{self.outdir}{os.sep}conformations{os.sep}2MWS-alt-1.pdb"
         fasta = f"{self.outdir}{os.sep}conformations{os.sep}2MWS.fasta"
         gap = 10
@@ -57,6 +58,7 @@ class Test_Patcher(unittest.TestCase):
         Modeller returns each patched chain in its own frame, so reassembling the chains
         without putting each one back destroys the quaternary structure.
         '''
+        print('-> Testing the chains keep their relative placement after curation')
         pdb = f"{self.outdir}{os.sep}conformations{os.sep}2MWS-alt-1.pdb"
         fasta = f"{self.outdir}{os.sep}conformations{os.sep}2MWS.fasta"
         before = self._chain_centroids(pdb)
@@ -76,6 +78,7 @@ class Test_Patcher(unittest.TestCase):
 
     def test_curate_reports_geometry(self):
         '''curate must hand back a geometry report for the assembled structure.'''
+        print('-> Testing a geometry report is created after curation')
         pdb = f"{self.outdir}{os.sep}conformations{os.sep}2MWS-alt-1.pdb"
         fasta = f"{self.outdir}{os.sep}conformations{os.sep}2MWS.fasta"
         outname, largest, geometry = self.P.curate(pdb=pdb, fasta=fasta,
@@ -94,6 +97,7 @@ class Test_Patcher(unittest.TestCase):
         failure a rebuilt loop would produce: each chain is modelled on its own and knows
         nothing about the chains packed against it.
         '''
+        print('-> Testing geometry check will find a created clash')
         src = os.path.join(self.outdir, 'conformations', '2MWS-alt-1.pdb')
         clean, _ = check_geometry(src)
         self.assertEqual(clean['n_clashes'], 0)
@@ -126,6 +130,7 @@ class Test_Patcher(unittest.TestCase):
         between the last residue and the first water as missing, and the structure is
         then rejected as having too large a gap.
         '''
+        print('-> Testing heteroatoms are ignored when analysing the protein for gaps')
         src = os.path.join(self.outdir, 'conformations', '2MWS-alt-1.pdb')
         M = bb.Molecule()
         M.import_pdb(src, include_hetatm=True)
@@ -150,6 +155,7 @@ class Test_Patcher(unittest.TestCase):
 
     def test_analyze_protein_with_no_polymer(self):
         '''A chain holding only heteroatoms has no sequence, so it has no gaps.'''
+        print('-> Testing analysing the protein which has no sequence, only heteroatoms')
         only_water = os.path.join(self.outdir, 'only_water.pdb')
         with open(only_water, 'w') as fout:
             for n in range(1, 11):
@@ -164,6 +170,7 @@ class Test_Patcher(unittest.TestCase):
         '''
         superpose_onto must undo a rigid displacement exactly.
         '''
+        print('-> Testing moving a displaced chain back onto its original position')
         src = os.path.join(self.outdir, 'conformations', '2MWS-alt-1.pdb')
         moved = os.path.join(self.outdir, 'moved.pdb')
         shift = np.array([12.0, -7.5, 3.25])
@@ -190,6 +197,7 @@ class Test_Patcher(unittest.TestCase):
         every atom Modeller built is marked with occupancy 0. Modeller itself puts the
         template B-factor in the occupancy column and a value of its own in the B column.
         """
+        print('-> Testing restoring the template column values of occupancy and B-factor')
         def atom(serial, name, resname, resid, occ, b):
             return (f'ATOM  {serial:5d}  {name:<3s} {resname} A{resid:4d}    '
                     f'{1.0:8.3f}{2.0:8.3f}{3.0:8.3f}{occ:6.2f}{b:6.2f}           {name[0]}\n')
@@ -224,6 +232,7 @@ class Test_Patcher(unittest.TestCase):
         An atom with occupancy 0 was built by Modeller: a clash involving it is reported,
         and reported as involving a modelled atom.
         """
+        print('-> Testing geometry counts atoms built through Modeller as modelled')
         src = os.path.join(self.outdir, 'conformations', '2MWS-alt-1.pdb')
         target = next(line[30:54] for line in open(src)
                       if line.startswith('ATOM') and line[21] == 'A' and line[12:16].strip() == 'CA')
@@ -247,6 +256,7 @@ class Test_Patcher(unittest.TestCase):
         rebuilt atoms carry occupancy 0, and every other atom keeps the occupancy and
         B-factor it had in the structure that was curated.
         """
+        print('-> Testing that curated gaps keep the template columns for occupancy and beta factor')
         src = os.path.join('demo', 'conformations', '1A6M-alt1A.pdb')
         gapped = os.path.join(self.outdir, 'conformations', '1A6M-alt1A.pdb')
         removed = 50

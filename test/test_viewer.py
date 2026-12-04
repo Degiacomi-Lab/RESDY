@@ -20,12 +20,15 @@ class Test_Viewer(unittest.TestCase):
         self.run_name = 'run' if hasattr(self.V.data_viewer_app, 'run') else 'run_server'
 
     def test_app_is_dash_instance(self):
+        print('-> Testing app is a dash instance')
         self.assertIsInstance(self.V.data_viewer_app, dash.Dash)
 
     def test_layout_is_set(self):
+        print('-> Testing the layout is set in the app')
         self.assertIsNotNone(self.V.data_viewer_app.layout)
 
     def test_layout_contains_expected_ids(self):
+        print('-> Testing the immediate ids expected are present')
         layout = self.V.data_viewer_app.layout
         if callable(layout):
             layout = layout()
@@ -35,20 +38,24 @@ class Test_Viewer(unittest.TestCase):
             self.assertIn(expected, ids)
 
     def test_callbacks_registered(self):
+        print('-> Testing the callbacks are being registered')
         self.assertGreater(len(self.V.data_viewer_app.callback_map), 0)
 
     def test_launch_viewer_calls_run_with_defaults(self):
+        print('-> Testing launching the viewer runs on default run')
         with patch.object(self.V.data_viewer_app, self.run_name) as mock_run:
             self.V.launch_viewer()
         mock_run.assert_called_once()
 
     def test_server_responds(self):
         '''Hit the Flask test client without actually launching the server.'''
+        print('-> Testing the flask client')
         client = self.V.data_viewer_app.server.test_client()
         response = client.get("/")
         self.assertEqual(response.status_code, 200)
 
     def test_check_GO_terms_loaded(self):
+        print('-> Testing that GO terms loaded for analysis are done correctly')
         self.assertTrue(len(self.V.GO_codes) > 0)
         self.assertTrue(len(self.V.GO_codes_reverse) > 0)
         self.assertTrue(len(self.V.GO_dict) > 0)
