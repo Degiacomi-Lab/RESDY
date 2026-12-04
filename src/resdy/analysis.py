@@ -6,7 +6,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 from scipy.stats import fisher_exact
-from .aggregation import Aggregation
+from .aggregation import Aggregation, AGGREGATION_METHODS
 from .uniprot import Uniprot
 from .helper import (METADATA_COLUMNS, METADATA_PREFIXES, non_feature_columns,
                      sort_residue_key, FEATURE_LABELS, AGG_LABELS)
@@ -206,6 +206,11 @@ class Analysis:
         else:
             df_plot = self.df
 
+        if agg_type != '' and agg_type not in AGGREGATION_METHODS:
+            raise ValueError(f'>> Aggregation method passed through to plot_feature_histogram() '
+                             f'was not recognised, please enter one of '
+                             f'{", ".join(AGGREGATION_METHODS)} to get a graph out.')
+
         feature_histwidths = {'depth': 0.1,
                             'sasa': 2,
                             'propka': 0.2,
@@ -235,12 +240,19 @@ class Analysis:
                 df_plot = agg.aggregate_data()
 
                 cols = self._statistics_columns(df_plot)
-                feats_found = [f for f,_,_ in cols]
-                if len(feats_found) != len(set(feats_found)):
+                feature_cols = []
+                for found_feat, stat, column in cols:
+                    if found_feat == feature:
+                        feature_cols.append(column)
+
+                if len(feature_cols) == 0:
+                    raise ValueError(f'>> Feature {feature} was removed by the aggregation '
+                                     f'(too many missing values to aggregate), nothing to plot.')
+                if len(feature_cols) != len(set(feature_cols)):
                     raise ValueError(f'>> Aggregation \'{agg_type}\' gives several statistics '
                                      f'per feature. Use plot_type=\'agg\' to plot all.')
 
-                agg_feature = [c for f, s, c in cols if f == feature and s == agg_type][0]
+                agg_feature = feature_cols[0]
 
                 fig, ax = plt.subplots()
                 fig.set_figheight(8)
@@ -318,15 +330,14 @@ class Analysis:
                                     wspace=0.27, hspace=0.25)
 
                 used_plots = []
-                for i, feat in enumerate(feats_found):
-                    agg_feature = f'{feat}_{agg_type}'
+                for i, (feat, statistic, agg_feature) in enumerate(cols):
                     row = math.floor(i / col_len)
                     col = i % col_len
                     used_plots.append([row, col])
 
                     x_left = df_plot[agg_feature].min()
                     x_right = df_plot[agg_feature].max()
-                    step=feature_histwidths.get(feature, '')
+                    step=feature_histwidths.get(feat, '')
                     if step == '':
                         kwargs = {}
                     else:

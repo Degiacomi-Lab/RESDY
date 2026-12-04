@@ -93,20 +93,46 @@ class Test_Analysis(unittest.TestCase):
                                       feature='depth',
                                       save_name='hist_depth.svg',
                                       show_graph=False)
-        self.A.plot_feature_histogram(plot_type='all',
-                                      agg_type='avg',
-                                      save_name='hist_all.svg',
-                                      show_graph=False)
+        self.assertTrue(os.path.exists(os.path.join(self.outdir, 'hist_depth.svg')))
+
         self.A.plot_feature_histogram(plot_type='agg',
                                       feature='depth',
                                       save_name='hist_agg.svg',
                                       show_graph=False)
+        self.assertTrue(os.path.exists(os.path.join(self.outdir, 'hist_agg.svg')))
+
+        with self.assertRaises(ValueError):
+            self.A.plot_feature_histogram(plot_type='all',
+                                        agg_type='madeup',
+                                        feature='depth',
+                                        save_name='breaking.svg',
+                                        show_graph=False)
+
+        agg_meths_to_test = ['avg', 'random', 'median', 'max', 'min']
+
+        for agg in agg_meths_to_test:
+            self.A.plot_feature_histogram(plot_type='single',
+                                          agg_type=agg,
+                                        feature='depth',
+                                        save_name=f'hist_depth_{agg}.svg',
+                                        show_graph=False)
+            self.assertTrue(os.path.exists(os.path.join(self.outdir, f'hist_depth_{agg}.svg')))
+
+            self.A.plot_feature_histogram(plot_type='all',
+                                        agg_type=agg,
+                                        save_name=f'hist_all_{agg}.svg',
+                                        show_graph=False)
+            self.assertTrue(os.path.exists(os.path.join(self.outdir, f'hist_all_{agg}.svg')))
+
         self.A.plot_feature_violins(features='depth',
                                     save_name='violin_depth_allagg.svg',
                                     show_graph=False)
+        self.assertTrue(os.path.exists(os.path.join(self.outdir, 'violin_depth_allagg.svg')))
+
         self.A.plot_feature_violins(agg_type='all',
                                     save_name='violin_all_features_all.svg',
                                     show_graph=False)
+        self.assertTrue(os.path.exists(os.path.join(self.outdir, 'violin_all_features_all.svg')))
 
     def test_class_labels(self):
         if 'class' in self.A.df.columns:

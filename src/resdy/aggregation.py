@@ -10,6 +10,9 @@ from .preprocessing import Preprocessing
 from .helper import non_feature_columns, sort_residue_key
 
 
+AGGREGATION_METHODS = ['avg', 'min', 'max', 'median', 'random', 'mixmatch',
+                       'minmax', 'minmaxavg', 'all', 'choose']
+
 def _parse_vector(value):
     '''
     Read a vector feature (AEV, evolution) stored in the measurements table as the text of a
