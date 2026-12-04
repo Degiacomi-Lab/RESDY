@@ -73,28 +73,6 @@ STANDARD_RESIDS = {'ALA': 'A', 'ARG': 'R', 'ASN': 'N', 'ASP': 'D', 'CYS': 'C', '
 
 
 @contextlib.contextmanager
-def get_worker_lock(parallel, ctx=None):
-    '''
-    Return a lock suitable for workers that are going to run when parallel running is required.
-    This stops creation of a lock when running in series, reducing the chance of hanging scripts.
-
-    :param parallel: True when work is given to a multiprocessing pool with either protein curation
-        or sidechain measurements desired to be ran in parallel
-    :type parallel: bool
-    :param ctx: Multiprocessing context that the pool is built off such that the Manager created in
-        the function sorting the parallelisation and this share the same start method. None will
-        use the default multiprocessing context
-    '''
-    mp.freeze_support()
-    if parallel:
-        manager_cls = ctx.Manager if ctx is not None else mp.Manager
-        with manager_cls() as manager:
-            yield manager.Lock()
-    else:
-        yield threading.Lock()
-
-
-@contextlib.contextmanager
 def mp_hide_main_from_children():
     '''
     In order for the get the multiprocessing context methods to work across all systems

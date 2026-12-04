@@ -4,11 +4,16 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import pandas as pd
 import biobox as bb
 
 sys.path.insert(0, os.path.join(os.path.dirname(sys.path[0]), "src"))
 import resdy as RD
+
+# the fake curation of the tests, importable by the worker processes too
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fake_curation
 
 class Test_Protein(unittest.TestCase):
     def setUp(self):
@@ -456,6 +461,107 @@ class Test_Protein(unittest.TestCase):
                     max_nmr_conformers=2)
         PDB.gather_proteins(UP.df.head(1), skip_if_found=False)
         self.assertEqual(1, len(PDB.df))
+
+
+class Test_Curation_Pool(unittest.TestCase):
+    '''
+    The pool of gather_proteins, with a curation that downloads and patches nothing
+    (fake_curation.py).
+    '''
+
+    def setUp(self):
+        self.outdir = tempfile.mkdtemp(prefix='resdy_test_protein_')
+
+    def tearDown(self):
+        shutil.rmtree(self.outdir, ignore_errors=True)
+
+    def _rows(self, codes):
+        return pd.DataFrame({'Uniprot_Entry': [f'U{code}' for code in codes],
+                             'PDB_Code': codes,
+                             'Method': 'X-ray', 'Resolution': '2.0', 'Chains': 'A'})
+
+    def _uncuratable(self):
+        path = os.path.join(self.outdir, 'uncuratable_pdb_files.csv')
+        if not os.path.exists(path):
+            return {}
+        table = pd.read_csv(path, dtype=str, keep_default_na=False)
+        return {(r['Uniprot'], r['PDB']): r['Error'] for _, r in table.iterrows()}
+
+    def _curated_files(self, folder=None, pdb_only=False):
+        if folder is None:
+            folder = os.path.join(self.outdir, 'curated')
+        names = sorted(os.listdir(folder))
+        if pdb_only:
+            names = [name for name in names if name.endswith('.pdb')]
+        return names
+
+    def test_series_and_parallel_give_the_same_table(self):
+        codes = ['GOOD1', 'FAIL1', 'GOOD2', 'GOOD3']
+        tables = []
+        for parallel in (False, True):
+            outdir = os.path.join(self.outdir, f'parallel_{parallel}')
+            PDB = fake_curation.FakeCurationPDB(outdir=outdir, parallel=parallel,
+                                                minimise_strucs=None,
+                                                biological_assembly=False)
+            PDB.gather_proteins(self._rows(codes), skip_if_found=False)
+            tables.append(PDB.df)
+            self.assertEqual(self._curated_files(os.path.join(outdir, 'curated'),
+                                                 pdb_only=True),
+                             ['GOOD1-alt1A.pdb', 'GOOD2-alt1A.pdb', 'GOOD3-alt1A.pdb'])
+            broken = pd.read_csv(os.path.join(outdir, 'uncuratable_pdb_files.csv'))
+            self.assertEqual(broken.values.tolist(),
+                             [['UFAIL1', 'FAIL1',
+                               'ValueError: the fake curation was told to fail']])
+        # the rows are in the order of the input, in series and in parallel
+        self.assertEqual(list(tables[0]['PDB_Code']), ['GOOD1', 'GOOD2', 'GOOD3'])
+        pd.testing.assert_frame_equal(tables[0], tables[1])
+
+    def test_stopped_workers_are_listed_and_the_run_goes_on(self):
+        '''
+        A worker over its time limit and a worker that ends are listed in
+        uncuratable_pdb_files.csv, the files they were writing are removed, and the other
+        rows are curated.
+        '''
+        curated = os.path.join(self.outdir, 'curated')
+        PDB = fake_curation.FakeCurationPDB(outdir=self.outdir, parallel=True, num_cores=3,
+                                            parallel_timeout=20, minimise_strucs=None,
+                                            biological_assembly=False)
+        # a file of the slow entry that an earlier run left: it is not removed
+        earlier = os.path.join(curated, 'SLOW1-alt9Z.pdb')
+        with open(earlier, 'w') as handle:
+            handle.write('END\n')
+        long_ago = time.time() - 3600
+        os.utime(earlier, (long_ago, long_ago))
+
+        codes = ['GOOD1', 'SLOW1', 'FAIL1', 'DIED1', 'GOOD2', 'GOOD3']
+        PDB.gather_proteins(self._rows(codes), skip_if_found=False)
+
+        self.assertEqual(list(PDB.df['PDB_Code']), ['GOOD1', 'GOOD2', 'GOOD3'])
+        self.assertEqual(self._uncuratable(),
+                         {('USLOW1', 'SLOW1'): 'time limit of 20 s reached',
+                          ('UDIED1', 'DIED1'): 'worker process ended',
+                          ('UFAIL1', 'FAIL1'): 'ValueError: the fake curation was told to fail'})
+        self.assertEqual(self._curated_files(pdb_only=True),
+                         ['GOOD1-alt1A.pdb', 'GOOD2-alt1A.pdb', 'GOOD3-alt1A.pdb',
+                          'SLOW1-alt9Z.pdb'])
+
+    def test_unfinished_files_of_one_entry_only_are_removed(self):
+        PDB = fake_curation.FakeCurationPDB(outdir=self.outdir, minimise_strucs=None,
+                                            biological_assembly=False)
+        curated = os.path.join(self.outdir, 'curated')
+        run_start = time.time() - 60
+        names = ['1ABC-alt1A.pdb', '1ABC-alt1A_relaxed.pdb', '1ABC-alt1A.assembly.json',
+                 '1ABCD-alt1A.pdb', '2XYZ-alt1A.pdb']
+        for name in names:
+            with open(os.path.join(curated, name), 'w') as handle:
+                handle.write('END\n')
+        os.makedirs(os.path.join(curated, 'tmp_1ABC-alt1'))
+        os.makedirs(os.path.join(curated, 'tmp_2XYZ-alt1'))
+
+        removed = PDB._remove_unfinished_files('1ABC', run_start)
+        self.assertEqual(len(removed), 4)
+        self.assertEqual(self._curated_files(),
+                         ['1ABCD-alt1A.pdb', '2XYZ-alt1A.pdb', 'tmp_2XYZ-alt1'])
 
 
 class Test_SeleniumToSulfur(unittest.TestCase):

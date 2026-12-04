@@ -7,9 +7,7 @@ import json
 import shutil
 import time
 import datetime
-from functools import partial
 from contextlib import redirect_stdout
-import multiprocessing as mp
 from multiprocessing import cpu_count
 from collections import OrderedDict
 import requests
@@ -17,7 +15,8 @@ import pandas as pd
 import numpy as np
 from Bio.Align import PairwiseAligner, substitution_matrices
 import biobox as bb
-from .helper import require_biobox, STANDARD_RESIDS, get_worker_lock, mp_hide_main_from_children, parallel_context
+from .helper import (require_biobox, STANDARD_RESIDS, mp_hide_main_from_children,
+                     parallel_context, run_with_timeout)
 from . import alphafold as af
 from . import patcher
 from . import assembly
@@ -227,11 +226,13 @@ class PDB(object):
             structures and to keep both the curated and relaxed structure whether one is produced
             or not.
         :type keep_all_curated: bool
-        :param parallel_timeout: Number of seconds to allow processes of curation to run for
-            without given progress before the child is killed. This keeps the process moving
-            and stops curation getting stuck. Default is 12000 (2 hours) to allow for large
-            protein assemblies to pass curation.
-        :type parallel_timeout: int
+        :param parallel_timeout: Seconds the curation of one input row may take in a parallel
+            worker. A worker that reaches the limit is stopped, the row is listed in
+            ``uncuratable_pdb_files.csv`` with the reason, the files it was writing are
+            removed, and the run goes on with the other rows. Default is 12000 (more than 3
+            hours) to allow for large protein assemblies to pass curation. None means no
+            limit. Ignored when not running in parallel.
+        :type parallel_timeout: int, float, None
         :param nmr_conformer_selection: Option for the method for how to select the n models
             of the nmr conformers which are available from the structure. Available options are
             'all' (take all possible structures up to max_nmr_conformers if this is set, this
@@ -700,77 +701,196 @@ class PDB(object):
             n_cores_to_use = 1
 
         with mp_hide_main_from_children():
-            with get_worker_lock(self.parallel) as lock:
-                items = []
-                for i, r in uniprot_df.iterrows():
+            items = []
+            for i, r in uniprot_df.iterrows():
+                try:
+                    if not self.PDB_only:
+                        method_obtained = r.get('Method', '')
+                        resolution = r.get('Resolution', '')
+                        chains = r.get('Chains', '')
+                        org_name = r.get('Organism_Name', '')
+                        org_taxid = r.get('Organism_TaxID', '')
+                        items.append((r['Uniprot_Entry'], r['PDB_Code'], method_obtained,
+                                      resolution, chains, org_name, org_taxid))
+                    else:
+                        items.append((r['PDB_Code'],))
+                except Exception as e:
+                    print(f'>> In adding rows to the parallel pool, failed to add row {i} '
+                          f'and therefore will not be created; error: {e}')
+                    self._add_uncuratable(r.get('Uniprot_Entry', ''), r.get('PDB_Code', ''),
+                                          f'unreadable file row setting parallel list; '
+                                          f'error: {str(e)}')
+
+            # one task per input row
+            tasks = []
+            for item in items:
+                tasks.append((skip_if_found, item))
+
+            run_start = time.time()
+            tables = {}
+
+            def record(index, status, value):
+                table = self._record_curation(tasks[index], status, value, run_start)
+                if table is not None:
+                    tables[index] = table
+
+            if self.parallel and tasks:
+                run_with_timeout(self._curate_row, tasks, n_workers=n_cores_to_use,
+                                 timeout=self.parallel_timeout, context=parallel_context(),
+                                 max_tasks=20, on_result=record)
+            else:
+                for index, task in enumerate(tasks):
                     try:
-                        if not self.PDB_only:
-                            method_obtained = r.get('Method', '')
-                            resolution = r.get('Resolution', '')
-                            chains = r.get('Chains', '')
-                            org_name = r.get('Organism_Name', '')
-                            org_taxid = r.get('Organism_TaxID', '')
-                            items.append([r['Uniprot_Entry'], r['PDB_Code'], method_obtained,
-                                        resolution, chains, org_name, org_taxid])
-                        else:
-                            items.append([r['PDB_Code']])
-                    except Exception as e:
-                        print(f'>> In adding rows to the parallel pool, failed to add row {i} '
-                            f'and therefore will not be created; error: {e}')
-                        broken_prot = pd.DataFrame([{'Uniprot': r.get('Uniprot_Entry', ''),
-                                                    'PDB': r.get('PDB_Code', ''),
-                                                    'Error': f'unreadable file row setting parallel list; error: {str(e)}'}])
-                        broken_path = os.path.join(self.outdir, 'uncuratable_pdb_files.csv')
-                        broken_prot.to_csv(broken_path, mode='a', index=False,
-                                        header=not os.path.exists(broken_path))
+                        status, value = 'ok', self._curate_row(task)
+                    except Exception as error:
+                        status, value = 'error', f'{type(error).__name__}: {error}'
+                    record(index, status, value)
 
-                if self.parallel:
-                    results = []
-                    ctx = parallel_context()
-                    with ctx.Pool(n_cores_to_use, maxtasksperchild=20) as pool:
-                        iterator = pool.imap(partial(self._curate_row, lock, skip_if_found),
-                                                [tuple(item) for item in items], chunksize=1)
-                        while True:
-                            try:
-                                result = iterator.next(timeout=self.parallel_timeout)
-                                if result is not None:
-                                    results.append(result)
-                            except StopIteration:
-                                break
-                            except mp.TimeoutError:
-                                pool.terminate()
-                                raise RuntimeError(
-                                    f'A parallel protein curation worker produced no result for '
-                                    f'{self.parallel_timeout} s working on structures, so it is '
-                                    f'treated as stalled and the run was stopped. Either raise '
-                                    f'parallel_timeout if the features requested are simply '
-                                    f'slow on these structures, or set parallel=False to measure '
-                                    f'in series.') from None
-                else:
-                    results = [t for t in (self._curate_row(lock, skip_if_found, i) for i in items)
-                            if t is not None]
+            results = []
+            for index in sorted(tables):
+                results.append(tables[index])
 
-                if self.biological_assembly:
-                    self.collect_assembly_log()
+            if self.biological_assembly:
+                self.collect_assembly_log()
 
-                if self.minimise_af or self.minimise_pdb:
-                    self.collect_minimisation_log()
-                    if self.minimisation_skipped:
-                        print(f'>> {len(self.minimisation_skipped)} structure(s) were not minimised'
-                            f' and will be measured unrelaxed; see minimisation_log.csv')
+            if self.minimise_af or self.minimise_pdb:
+                self.collect_minimisation_log()
+                if self.minimisation_skipped:
+                    print(f'>> {len(self.minimisation_skipped)} structure(s) were not minimised'
+                        f' and will be measured unrelaxed; see minimisation_log.csv')
 
-                if not results:
-                    print(f'>> No structures of the {len(uniprot_df)} uniprot codes could be '
-                          f'curated, for more details, see uncuratable_pdb_files.csv')
-                    return
-                df_tmp = pd.concat(results, ignore_index=True)
+            if not results:
+                print(f'>> No structures of the {len(uniprot_df)} uniprot codes could be '
+                      f'curated, for more details, see uncuratable_pdb_files.csv')
+                return
+            df_tmp = pd.concat(results, ignore_index=True)
 
-                self.df = pd.concat([self.df, df_tmp], ignore_index=True).reset_index(drop=True)
+            self.df = pd.concat([self.df, df_tmp], ignore_index=True).reset_index(drop=True)
 
-                af.report_af_plddt(outfolder=self.outdir)
+            af.report_af_plddt(outfolder=self.outdir)
 
 
-    def _curate_row(self, lock, skip_if_found, row_details):
+    def _add_uncuratable(self, uniprot_code, pdb_code, reason):
+        '''
+        Add one row to ``uncuratable_pdb_files.csv``, the table of the input rows that could
+        not be curated. Only the main process calls this.
+
+        :param reason: why, in words.
+        '''
+        row = pd.DataFrame([{'Uniprot': uniprot_code, 'PDB': pdb_code, 'Error': reason}])
+        path = os.path.join(self.outdir, 'uncuratable_pdb_files.csv')
+        row.to_csv(path, mode='a', index=False, header=not os.path.exists(path))
+
+
+    def _entry_names(self, row_details):
+        '''
+        :param row_details: one input row, as :meth:`gather_proteins` lists it.
+        :returns: the UniProt code and the PDB code of the row. In PDB_only mode the UniProt
+            code is the text 'Running PDB only'.
+        :rtype: tuple
+        '''
+        if self.PDB_only:
+            return 'Running PDB only', row_details[0]
+        return row_details[0], row_details[1]
+
+
+    def _record_curation(self, task, status, value, run_start):
+        '''
+        Print and file the result of the curation of one input row. This runs in the main
+        process only, so the terminal and ``uncuratable_pdb_files.csv`` have a single writer.
+
+        :param task: (skip_if_found, row_details), as given to :meth:`_curate_row`.
+        :param status: 'ok', 'error', 'timeout' or 'died', as
+            :func:`run_with_timeout <resdy.helper.run_with_timeout>` gives it.
+        :param value: for 'ok', what :meth:`_curate_row` returned.
+        :param run_start: when the run started, as ``time.time()`` gives it.
+        :returns: the row of the entry for ``self.df``, or None when it was not curated.
+        '''
+        uniprot_code, pdb_code = self._entry_names(task[1])
+
+        if status == 'ok':
+            table, messages, rejected = value
+            for message in messages:
+                print(message)
+            for reason in rejected:
+                self._add_uncuratable(uniprot_code, pdb_code, reason)
+            return table
+
+        if status == 'timeout':
+            reason = f'time limit of {self.parallel_timeout} s reached'
+        elif status == 'died':
+            reason = 'worker process ended'
+        else:
+            reason = str(value)
+        print(f'>> Uniprot: {uniprot_code}, PDB: {pdb_code}; not curated: {reason}\n\n')
+        self._add_uncuratable(uniprot_code, pdb_code, reason)
+
+        if status in ('timeout', 'died'):
+            # the worker was stopped while it worked, and may have left files half written
+            removed = self._remove_unfinished_files(pdb_code, run_start)
+            if removed:
+                print(f'>> Removed {len(removed)} file(s) of {pdb_code} that the stopped '
+                      f'worker left in {self.curated_dir}')
+        return None
+
+
+    def _remove_unfinished_files(self, pdb_code, run_start):
+        '''
+        Remove from the curated folder what a stopped worker wrote for an entry, so that a
+        file cut short is neither measured nor taken for a curated structure by a later
+        run. Files that are older than the run are kept.
+
+        :param pdb_code: the PDB code of the entry the worker was curating.
+        :param run_start: when the run started, as ``time.time()`` gives it.
+        :returns: the paths removed.
+        :rtype: list
+        '''
+        pdb_code = str(pdb_code)
+        removed = []
+        for path in sorted(glob.glob(os.path.join(self.curated_dir, '*'))):
+            name = os.path.basename(path)
+
+            if os.path.isdir(path):
+                # the working folder of the patcher for a conformation of this entry
+                if name.startswith('tmp_') and pdb_code in name:
+                    shutil.rmtree(path, ignore_errors=True)
+                    removed.append(path)
+                continue
+
+            if not name.startswith(pdb_code):
+                continue
+            # the code is followed by '-alt...', '_relaxed' or the extension
+            if name[len(pdb_code):len(pdb_code) + 1] not in ('-', '_', '.'):
+                continue
+            if os.path.getmtime(path) < run_start:
+                continue
+            try:
+                os.remove(path)
+                removed.append(path)
+            except OSError as e:
+                print(f'>> Could not remove {path}: {str(e)}')
+        return removed
+
+
+    def _curate_row(self, task):
+        '''
+        Curate the structures of one input row. This is what a worker process runs. It
+        prints nothing and does not write ``uncuratable_pdb_files.csv``: it returns what is
+        to be printed and written, and :meth:`_record_curation` does it in the main process.
+
+        :param task: (skip_if_found, row_details).
+        :returns: the row of the entry for ``self.df`` or None, the messages for the
+            terminal, and the reasons to list in ``uncuratable_pdb_files.csv``.
+        :rtype: tuple
+        '''
+        skip_if_found, row_details = task
+        print_statements = []
+        rejected = []
+        table = self._curate_entry(skip_if_found, row_details, print_statements, rejected)
+        return table, print_statements, rejected
+
+
+    def _curate_entry(self, skip_if_found, row_details, print_statements, rejected):
         '''
         Function for use within the parallel gather proteins function for gathering pdb information
         for the given uniprot code within the row details. Checks if the pdb code contains 'AF-', if
@@ -786,11 +906,13 @@ class PDB(object):
             curated file is found, if set to false it will ignore previously curated files and start
             again
         :type skip_if_found: bool
-        :param lock: Lock provided from the multiprocessing manager to use to stop child processes
-            writing to files at the same time.
-        :type lock: lock
+        :param print_statements: list that the messages for the terminal are added to.
+        :type print_statements: list
+        :param rejected: list that the reasons for ``uncuratable_pdb_files.csv`` are added to.
+        :type rejected: list
+        :returns: the row of the entry for ``self.df``, or None when it could not be curated.
+        :rtype: pandas.DataFrame, None
         '''
-        print_statements = []
         start_time = time.time()
         if not self.PDB_only:
             uniprot_code, pdb_code, method_obtained, resolution, chains, org_name, org_taxid = row_details
@@ -809,9 +931,8 @@ class PDB(object):
 
         def finish_curate_jobs(failed=False):
             '''
-            Generalised function for finishing off the _curate_row() function output to terminal,
-            placed into function as this will be used at several points in the _curate_row()
-            function.
+            Add the closing message of the entry, placed into a function as this is used at
+            several points.
 
             :param failed: Determines the final statement to print on if the process failed (True)
                 or not (False); default is False
@@ -825,10 +946,6 @@ class PDB(object):
             else:
                 print_statements.append(f'>> Finished; Uniprot: {uniprot_code}, PDB: {pdb_code}; '
                                         f'file attempted curation in {time_taken}s\n\n')
-
-            with lock:
-                for statement in print_statements:
-                    print(statement)
 
         if pdb_code[:2] == "AF":
 
@@ -899,8 +1016,8 @@ class PDB(object):
                                         resnames=self.resnames_of_interest)
                     print_statements.append(out_print_trap_af_plddt.getvalue())
                 except Exception as e:
-                    print(f'> Failed to calculate PLDDT values for Af structure: '
-                          f'{pdb_code}; Error: {str(e)}')
+                    print_statements.append(f'> Failed to calculate PLDDT values for Af '
+                                            f'structure: {pdb_code}; Error: {str(e)}')
 
                 try:
                     if self.minimise_af:
@@ -909,8 +1026,8 @@ class PDB(object):
                             self.apply_minimisation(pdb_code)
                         print_statements.append(out_print_trap_af_minimisation.getvalue())
                 except Exception as e:
-                    print(f'>> Failed on af.apply_minimisation() for AF {pdb_code} '
-                          f'with error: {str(e)}')
+                    print_statements.append(f'>> Failed on af.apply_minimisation() for AF '
+                                            f'{pdb_code} with error: {str(e)}')
                     finish_curate_jobs(failed=True)
                     return None
 
@@ -990,12 +1107,7 @@ class PDB(object):
                         data = data | align_dets
             except Exception as e:
                 print_statements.append(clean_split_print_trap.getvalue())
-                broken_prot = pd.DataFrame([{'Uniprot': uniprot_code, 'PDB': pdb_code,
-                                             'Error': f'{type(e).__name__}: {str(e)}'}])
-                broken_path = os.path.join(self.outdir, 'uncuratable_pdb_files.csv')
-                with lock:
-                    broken_prot.to_csv(broken_path, mode='a', index=False,
-                                       header=not os.path.exists(broken_path))
+                rejected.append(f'{type(e).__name__}: {str(e)}')
                 print_statements.append(f'>> Failed clean_and_split_pdb() with error: {str(e)}')
                 finish_curate_jobs(failed=True)
                 return None
