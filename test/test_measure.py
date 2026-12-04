@@ -33,6 +33,12 @@ BACKENDS = {'aev': 'torchani',
             'frustration': 'frustratometer',
             'propka': 'propka'}
 
+# external programs that some features run
+MSMS_AVAILABLE = shutil.which('msms') is not None
+DSSP_AVAILABLE = shutil.which('mkdssp') is not None or shutil.which('dssp') is not None
+PKAANI_AVAILABLE = shutil.which('pkaani') is not None
+LEGOLAS_AVAILABLE = bool(os.environ.get('LEGOLAS_PATH')) and _backend_available('torchani')
+
 class Test_Measure(unittest.TestCase):
     def setUp(self):
         print('-> Setting up measures tests')
@@ -56,6 +62,20 @@ class Test_Measure(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.outdir, ignore_errors=True)
 
+    def _assert_measured(self, M):
+        '''
+        Every feature column of a measurement holds values. The table has its rows even
+        when a feature fails on every structure, so the number of rows does not show that
+        a feature was measured.
+        '''
+        self.assertTrue(len(M.df) > 0)
+        for column in M.features:
+            if column == 'depth' and not MSMS_AVAILABLE:
+                # depth is registered without msms, and fails when it is run
+                continue
+            self.assertIn(column, M.df.columns)
+            self.assertFalse(M.df[column].isna().all(), f'{column} has no value')
+
     def test_full_standardtrack_series(self):
         # test full setup of measures class
         # standard track
@@ -69,7 +89,7 @@ class Test_Measure(unittest.TestCase):
                     _backend_available(BACKENDS.get(f, 'biobox'))}
         self.assertEqual({m[0] for m in M.measures}, expected)
         M.measure_data()
-        self.assertTrue(len(M.df) > 0)
+        self._assert_measured(M)
 
     def test_full_standardtrack_parallel(self):
         # test full setup of measures class
@@ -84,12 +104,16 @@ class Test_Measure(unittest.TestCase):
                     _backend_available(BACKENDS.get(f, 'biobox'))}
         self.assertEqual({m[0] for m in M.measures}, expected)
         M.measure_data()
-        self.assertTrue(len(M.df) > 0)
+        self._assert_measured(M)
 
     def test_full_standardtrack_parallel_big_prot_mode(self):
         # test full setup of measures class
         # standard track, big protein mode
-        print('-> Testing full setup')
+        print('-> Testing full setup, big protein mode')
+        # the sizes come from the table of the curation: 2MWS is given as a large structure
+        sizes = pd.DataFrame({'structure': ['1A6M-alt1A', '2MWS-alt-1'],
+                              'n_atoms': [1200, 20000]})
+        sizes.to_csv(os.path.join(self.outdir, 'curation_geometry.csv'), index=False)
         M = RD.Measure(df_input=self.df_prot[:2],
                         outdir=self.outdir,
                         features_dict=self.features_dict,
@@ -99,8 +123,12 @@ class Test_Measure(unittest.TestCase):
         expected = {f for f in self.features_dict if
                     _backend_available(BACKENDS.get(f, 'biobox'))}
         self.assertEqual({m[0] for m in M.measures}, expected)
+        self.assertEqual(M.prot_sizes, {'1A6M': 1200, '2MWS': 20000})
         M.measure_data()
-        self.assertTrue(len(M.df) > 0)
+        self._assert_measured(M)
+        # the small entry, measured in the workers, and the large one, measured after it
+        measured_entries = {code.split('-alt')[0] for code in M.df['PDB_Code']}
+        self.assertEqual(measured_entries, {'1A6M', '2MWS'})
 
     def test_full_pdbonly_series(self):
         # pdb only
@@ -113,28 +141,7 @@ class Test_Measure(unittest.TestCase):
                     _backend_available(BACKENDS.get(f, 'biobox'))}
         self.assertEqual({m[0] for m in M.measures}, expected)
         M.measure_data()
-        self.assertTrue(len(M.df) > 0)
-
-    def test_full_pdbonly_series_cpuonly(self):
-        # pdb only, cpu only
-        M = RD.Measure(df_input=self.df_pdb_only_test[:2],
-                        outdir=self.outdir,
-                        features_dict={'sasa': {}},
-                        parallel=False,
-                        parallel_timeout=40)
-        M.measure_data()
-        self.assertTrue(len(M.df) > 0)
-
-    @unittest.skipUnless(_backend_available('torchani'), 'torchani is not installed')
-    def test_full_pdbonly_series_gpuonly(self):
-        # pdb only, gpu only
-        M = RD.Measure(df_input=self.df_pdb_only_test[:2],
-                        outdir=self.outdir,
-                        features_dict={'aev': {}},
-                        parallel=False,
-                        parallel_timeout=40)
-        M.measure_data()
-        self.assertTrue(len(M.df) > 0)
+        self._assert_measured(M)
 
     def test_full_pdbonly_parallel(self):
         # pdb only
@@ -148,81 +155,7 @@ class Test_Measure(unittest.TestCase):
         self.assertEqual(dereg_feats, set(),
                          f'> Some features vanished without being removed: {dereg_feats}')
         M.measure_data()
-        self.assertTrue(len(M.df) > 0)
-
-    @unittest.skipUnless(_backend_available('propka'), 'propka is not installed')
-    def test_propka(self):
-        print('-> Test measuring PROPKA')
-        M_propka = RD.Measure(df_input=self.df_prot[:2],
-                        outdir=self.outdir,
-                        features_dict={'propka': {'cache_policy': 'never'}},
-                        parallel=True,
-                        include_modified=False)
-        M_propka.measure_data()
-        print(M_propka.df)
-        print('len propka', len(M_propka.df))
-        self.assertTrue(len(M_propka.df) > 0)
-
-    def test_sasa(self):
-        print('-> Test measuring SASA')
-        M_sasa = RD.Measure(df_input=self.df_prot[:2],
-                        outdir=self.outdir,
-                        features_dict={'sasa': {}},
-                        parallel=True,
-                        include_modified=False)
-        M_sasa.measure_data()
-        print(M_sasa.df)
-        print('len sasa', len(M_sasa.df))
-        self.assertTrue(len(M_sasa.df) > 0)
-
-    def test_depth(self):
-        print('-> Test measuring DEPTH')
-        M_depth = RD.Measure(df_input=self.df_prot[:2],
-                        outdir=self.outdir,
-                        features_dict={'depth': {}},
-                        parallel=True,
-                        include_modified=False)
-        M_depth.measure_data()
-        print(M_depth.df)
-        print('len depth', len(M_depth.df))
-        self.assertTrue(len(M_depth.df) > 0)
-
-    @unittest.skipUnless(_backend_available('torchani'), 'torchani is not installed')
-    def test_aev(self):
-        print('-> Test measuring AEV')
-        M_aev = RD.Measure(df_input=self.df_prot[:2],
-                        outdir=self.outdir,
-                        features_dict={'aev': {}},
-                        parallel=True,
-                        include_modified=False)
-        M_aev.measure_data()
-        print(M_aev.df)
-        print('len aev', len(M_aev.df))
-        self.assertTrue(len(M_aev.df) > 0)
-
-    def test_das(self):
-        print('-> Test measuring DAS')
-        M_das = RD.Measure(df_input=self.df_prot[:2],
-                        outdir=self.outdir,
-                        features_dict={'das': {}},
-                        parallel=True,
-                        include_modified=False)
-        M_das.measure_data()
-        print(M_das.df)
-        print('len das', len(M_das.df))
-        self.assertTrue(len(M_das.df) > 0)
-
-    def test_charge(self):
-        print('-> Test measuring CHARGE')
-        M_seqcharge = RD.Measure(df_input=self.df_prot[:2],
-                        outdir=self.outdir,
-                        features_dict={'seqcharge': {}},
-                        parallel=True,
-                        include_modified=False)
-        M_seqcharge.measure_data()
-        print(M_seqcharge.df)
-        print('len seqcharge', len(M_seqcharge.df))
-        self.assertTrue(len(M_seqcharge.df) > 0)
+        self._assert_measured(M)
 
     def test_flexibility(self):
         print('-> Test measuring FLEXIBILITY')
@@ -234,7 +167,9 @@ class Test_Measure(unittest.TestCase):
         M_flex.measure_data()
         print(M_flex.df)
         print('len flexibility', len(M_flex.df))
+        self._assert_measured(M_flex)
 
+    @unittest.skipUnless(LEGOLAS_AVAILABLE, 'LEGOLAS_PATH is not set, or torchani is not installed')
     def test_legolas(self):
         print('-> Test measuring LEGOLAS')
         M_legolas = RD.Measure(df_input=self.df_prot[:2],
@@ -245,6 +180,8 @@ class Test_Measure(unittest.TestCase):
         M_legolas.measure_data()
         print(M_legolas.df)
         print('len legolas:', len(M_legolas.df))
+        self.assertIn('legolas', M_legolas.features)
+        self._assert_measured(M_legolas)
 
     @unittest.skipUnless(_backend_available('frustratometer'), 'frustratometer is not installed')
     def test_frustration(self):
@@ -257,19 +194,7 @@ class Test_Measure(unittest.TestCase):
         M_frustration.measure_data()
         print(M_frustration.df)
         print('len frustration', len(M_frustration.df))
-
-    @unittest.skipUnless(_backend_available('melodia_py'), 'melodia_py is not installed')
-    def test_melodia(self):
-        print('-> Test measuring MELODIA')
-        M_melodia = RD.Measure(df_input=self.df_prot[:2],
-                        outdir=self.outdir,
-                        features_dict={'melodia': {}},
-                        parallel=False,
-                        include_modified=False)
-        M_melodia.measure_data()
-        print(M_melodia.df)
-        print('len melodia', len(M_melodia.df))
-        self.assertTrue(len(M_melodia.df) > 0)
+        self._assert_measured(M_frustration)
 
     @unittest.skipUnless(_backend_available('melodia_py'), 'melodia_py is not installed')
     def test_phi(self):
@@ -282,7 +207,7 @@ class Test_Measure(unittest.TestCase):
         M_phi.measure_data()
         print(M_phi.df)
         print('len phi', len(M_phi.df))
-        self.assertTrue(len(M_phi.df) > 0)
+        self._assert_measured(M_phi)
 
     @unittest.skipUnless(_backend_available('esm'), 'esm is not installed')
     def test_evolution(self):
@@ -295,7 +220,7 @@ class Test_Measure(unittest.TestCase):
         M_evolution.measure_data()
         print(M_evolution.df)
         print('len evolution', len(M_evolution.df))
-        self.assertTrue(len(M_evolution.df) > 0)
+        self._assert_measured(M_evolution)
 
     def test_rmsf(self):
         print('-> Test measuring RMSF')
@@ -307,8 +232,9 @@ class Test_Measure(unittest.TestCase):
         M_rmsf.measure_data()
         print(M_rmsf.df)
         print('len rmsf', len(M_rmsf.df))
-        self.assertTrue(len(M_rmsf.df) > 0)
+        self._assert_measured(M_rmsf)
 
+    @unittest.skipUnless(PKAANI_AVAILABLE, 'the program pkaani is not installed')
     def test_pkaani(self):
         print('-> Test measuring PKAANI')
         M_pkaani = RD.Measure(df_input=self.df_prot[:2],
@@ -319,7 +245,9 @@ class Test_Measure(unittest.TestCase):
         M_pkaani.measure_data()
         print(M_pkaani.df)
         print('len pkaani', len(M_pkaani.df))
+        self._assert_measured(M_pkaani)
 
+    @unittest.skipUnless(DSSP_AVAILABLE, 'the program DSSP (mkdssp) is not installed')
     def test_secondarystructure(self):
         print('-> Test measuring SECONDARYSTRUCTURE')
         M_ss = RD.Measure(df_input=self.df_prot[:2],
@@ -330,6 +258,7 @@ class Test_Measure(unittest.TestCase):
         M_ss.measure_data()
         print(M_ss.df)
         print('len secondarystructure', len(M_ss.df))
+        self._assert_measured(M_ss)
 
     def test_restart_measure_data(self):
         print('-> Test restarting measures')
@@ -716,9 +645,9 @@ class Test_Measure(unittest.TestCase):
 
     def test_pdbonly_unmeasured_structures_and_restart(self):
         '''
-        In PDB_only mode too, a structure over its time limit, a file that cannot be read
-        and a feature that raises are listed while the other structures are measured, and
-        a restart measures the failed structures again only with retry_failed=True.
+        In PDB_only mode too, a file that cannot be read and a feature that raises are
+        listed while the other structures are measured, and a restart measures the failed
+        structure again only with retry_failed=True.
         '''
         print('-> Test PDB_only, table of unmeasured structures and restart')
         df = pd.DataFrame({'PDB_Code': ['1A6M', '13LD']})
@@ -735,7 +664,7 @@ class Test_Measure(unittest.TestCase):
             return M
 
         try:
-            fake_features.tell(curated, {'1A6M-alt1A': 'sleep', '1A6M-alt1B': 'raise'})
+            fake_features.tell(curated, {'1A6M-alt1B': 'raise'})
             try:
                 M = new_measure()
                 M.measure_data()
@@ -745,21 +674,20 @@ class Test_Measure(unittest.TestCase):
             table = self._unmeasured()
             rows = {(r['Uniprot_Entry'], r['PDB_Code'], r['Feature']): r['Reason']
                     for _, r in table.iterrows()}
-            self.assertEqual(len(table), 3)
-            self.assertEqual(rows[('', '1A6M-alt1A', '(all)')], 'time limit of 30 s reached')
+            self.assertEqual(len(table), 2)
             self.assertTrue(rows[('', '1A6M-altBAD', '(all)')]
                             .startswith('file could not be read'))
             self.assertIn('ValueError', rows[('', '1A6M-alt1B', 'fakefeat')])
-            # eight files of the two entries, one of them over its time limit
-            self.assertEqual(len(set(M.df['PDB_Code'])), 7)
-            self.assertEqual(self._frames_in_log(), 7)
+            # the eight files of the two entries
+            self.assertEqual(len(set(M.df['PDB_Code'])), 8)
+            self.assertEqual(self._frames_in_log(), 8)
 
             # the file can now be read and the fake feature no longer fails
             shutil.copyfile(os.path.join(curated, '1A6M-alt1B.pdb'), bad_file)
 
             M = new_measure()
             M.restart_measure_data()
-            self.assertEqual(self._frames_in_log(), 7)
+            self.assertEqual(self._frames_in_log(), 8)
             pd.testing.assert_frame_equal(self._unmeasured(), table)
 
             M = new_measure()

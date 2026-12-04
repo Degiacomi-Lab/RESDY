@@ -166,11 +166,6 @@ class Test_Protein(unittest.TestCase):
             self.assertIn(sulfur, set(residue['name']))
             self.assertTrue((residue.loc[residue['name'] == sulfur, 'occupancy'] > 0).all())
 
-    def test_clean_split_modelsplit(self):
-        # test splitting of models
-        self.PDB.clean_and_split_pdb('1A6M', 'Q13351')
-        self.assertTrue(os.path.isfile(f'{self.outdir}{os.sep}curated{os.sep}1A6M-alt1A.pdb'))
-
     def test_clean_split_rotamersplit(self):
         # test splitting rotamers
         self.PDB.clean_and_split_pdb('1A6M', 'P02185')
@@ -178,14 +173,17 @@ class Test_Protein(unittest.TestCase):
 
     def test_clean_split_renumbering(self):
         # test renumbering residues with canonical uniprot sequence
-        self.PDB.clean_and_split_pdb('3DBJ', 'P50030', chains=['A', 'C', 'E', 'G'])
+        _, numbering = self.PDB.clean_and_split_pdb('3DBJ', 'P50030',
+                                                    chains=['A', 'C', 'E', 'G'])
         self.assertTrue(os.path.isfile(f'{self.outdir}{os.sep}curated{os.sep}3DBJ-alt-1.pdb'))
+        # every chain could be numbered after the canonical sequence
+        self.assertEqual(numbering, {'numbering': 'uniprot', 'chains_author_numbering': ''})
 
     def test_clean_split_generalmod(self):
         #  test removal of modified residue
         self.PDB.clean_and_split_pdb('2MWS', 'P0CG48')
         self.assertTrue(os.path.isfile(f'{self.outdir}{os.sep}curated{os.sep}2MWS-alt-1.pdb'))
-        M_2mws = bb.Molecule(f'demo{os.sep}curated{os.sep}2MWS-alt-1.pdb')
+        M_2mws = bb.Molecule(f'{self.outdir}{os.sep}curated{os.sep}2MWS-alt-1.pdb')
         self.assertFalse(any(a in ['UNK', '3X9'] for a in list(M_2mws.data['resname'].unique())))
 
     def test_nmr_conformer_selection_all(self):
@@ -353,8 +351,11 @@ class Test_Protein(unittest.TestCase):
         self.assertTrue(org_dets == expected_dets)
 
     def test_capped_vs_charged(self):
+        from resdy.protein import PDBFIXER_AVAILABLE
         for meth in ['capped', 'charged']:
-            PDB = RD.PDB(outdir=self.outdir,
+            # a folder for each setting, so that each has to write its own file
+            outdir = os.path.join(self.outdir, meth)
+            PDB = RD.PDB(outdir=outdir,
                         gap=self.gap,
                         parallel=self.parallel,
                         PDB_only=self.PDB_only,
@@ -363,8 +364,13 @@ class Test_Protein(unittest.TestCase):
                         minimise_strucs=None,
                         max_nmr_conformers=1,
                         minimise_termini=meth)
+            # 'capped' needs pdbfixer, and is replaced by 'charged' without it
+            if meth == 'capped' and not PDBFIXER_AVAILABLE:
+                self.assertEqual(PDB.minimise_termini, 'charged')
+            else:
+                self.assertEqual(PDB.minimise_termini, meth)
             PDB.clean_and_split_pdb('1PAE', 'P22887')
-            self.assertTrue(os.path.isfile(f'{self.outdir}{os.sep}curated{os.sep}1PAE-alt-1.pdb'))
+            self.assertTrue(os.path.isfile(f'{outdir}{os.sep}curated{os.sep}1PAE-alt-1.pdb'))
 
     # ---- heteroatom retention policy -------------------------------------------
 
@@ -430,10 +436,13 @@ class Test_Protein(unittest.TestCase):
 
     def test_auxiliary(self):
         # test all other random functions from protein class
-        if not os.path.exists(f'{self.outdir}{os.sep}curated{os.sep}13LD-alt1A.pdb'):
-            self.PDB.clean_and_split_pdb('13LD', 'P10724')
-        self.PDB.rewrite_pdb(path=f'{self.outdir}{os.sep}curated{os.sep}13LD-alt1A.pdb')
-        self.assertTrue(os.path.isfile(f'{self.outdir}{os.sep}curated{os.sep}13LD-alt1A.pdb'))
+        path = f'{self.outdir}{os.sep}curated{os.sep}13LD-alt1A.pdb'
+        shutil.copyfile(os.path.join('demo', 'curated', '13LD-alt1A.pdb'), path)
+        atoms_before = len(bb.Molecule(path).data)
+        self.PDB.rewrite_pdb(path=path)
+        # rewrite_pdb removes a file it cannot rewrite
+        self.assertTrue(os.path.isfile(path))
+        self.assertEqual(len(bb.Molecule(path).data), atoms_before)
 
         self.PDB.load_state(fname=f'demo{os.sep}proteins.csv',
                             outdir=self.outdir,
@@ -495,32 +504,12 @@ class Test_Curation_Pool(unittest.TestCase):
             names = [name for name in names if name.endswith('.pdb')]
         return names
 
-    def test_series_and_parallel_give_the_same_table(self):
-        codes = ['GOOD1', 'FAIL1', 'GOOD2', 'GOOD3']
-        tables = []
-        for parallel in (False, True):
-            outdir = os.path.join(self.outdir, f'parallel_{parallel}')
-            PDB = fake_curation.FakeCurationPDB(outdir=outdir, parallel=parallel,
-                                                minimise_strucs=None,
-                                                biological_assembly=False)
-            PDB.gather_proteins(self._rows(codes), skip_if_found=False)
-            tables.append(PDB.df)
-            self.assertEqual(self._curated_files(os.path.join(outdir, 'curated'),
-                                                 pdb_only=True),
-                             ['GOOD1-alt1A.pdb', 'GOOD2-alt1A.pdb', 'GOOD3-alt1A.pdb'])
-            broken = pd.read_csv(os.path.join(outdir, 'uncuratable_pdb_files.csv'))
-            self.assertEqual(broken.values.tolist(),
-                             [['UFAIL1', 'FAIL1',
-                               'ValueError: the fake curation was told to fail']])
-        # the rows are in the order of the input, in series and in parallel
-        self.assertEqual(list(tables[0]['PDB_Code']), ['GOOD1', 'GOOD2', 'GOOD3'])
-        pd.testing.assert_frame_equal(tables[0], tables[1])
-
     def test_stopped_workers_are_listed_and_the_run_goes_on(self):
         '''
         A worker over its time limit and a worker that ends are listed in
         uncuratable_pdb_files.csv, the files they were writing are removed, and the other
-        rows are curated.
+        rows are curated. A run in series of the rows that can be curated gives the same
+        table.
         '''
         curated = os.path.join(self.outdir, 'curated')
         PDB = fake_curation.FakeCurationPDB(outdir=self.outdir, parallel=True, num_cores=3,
@@ -544,6 +533,18 @@ class Test_Curation_Pool(unittest.TestCase):
         self.assertEqual(self._curated_files(pdb_only=True),
                          ['GOOD1-alt1A.pdb', 'GOOD2-alt1A.pdb', 'GOOD3-alt1A.pdb',
                           'SLOW1-alt9Z.pdb'])
+
+        # in series: the same rows in the same order, and the failing row listed
+        series_outdir = os.path.join(self.outdir, 'series')
+        in_series = fake_curation.FakeCurationPDB(outdir=series_outdir, parallel=False,
+                                                  minimise_strucs=None,
+                                                  biological_assembly=False)
+        in_series.gather_proteins(self._rows(['GOOD1', 'FAIL1', 'GOOD2', 'GOOD3']),
+                                  skip_if_found=False)
+        pd.testing.assert_frame_equal(in_series.df, PDB.df)
+        broken = pd.read_csv(os.path.join(series_outdir, 'uncuratable_pdb_files.csv'))
+        self.assertEqual(broken.values.tolist(),
+                         [['UFAIL1', 'FAIL1', 'ValueError: the fake curation was told to fail']])
 
     def test_unfinished_files_of_one_entry_only_are_removed(self):
         PDB = fake_curation.FakeCurationPDB(outdir=self.outdir, minimise_strucs=None,
