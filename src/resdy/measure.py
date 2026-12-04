@@ -126,8 +126,9 @@ class Measure(object):
         :type df_input: pandas.DataFrame
         :param outdir: The name of the directory where the measurement output will be written to.
         :type outdir: str
-        :param activate_log: By default a log is produced for the measurements, the option here
-            enables a more detailed log of the measurements work for debugging.
+        :param activate_log: True to write the measurements of each structure file to a log
+            (``log_path``) as they are made. A restart
+            (:meth:`restart_measure_data`) needs this log. Default is False.
         :type activate_log: bool
         :param log_path: The name of the output file which contains the log of the measurements.
             This file can be used to create the measurement csv file through using the
@@ -190,9 +191,10 @@ class Measure(object):
         :type num_cores: int
         :param parallel_timeout: Seconds one structure file may take in a parallel worker.
             A worker that reaches the limit is stopped, the structure is listed in the table
-            of unmeasured structures (UNMEASURED_FILE in the output directory), and the run
-            goes on with the other structures. Raise it for features that are slow per
-            structure, or set it to None for no limit. Ignored when not running in parallel.
+            of unmeasured structures (``unmeasured_pdb_files.csv`` in the output
+            directory), and the run goes on with the other structures. Raise it for
+            features that are slow per structure, or set it to None for no limit. Ignored
+            when not running in parallel.
         :type parallel_timeout: int, float, None
         :param big_protein_mode: Toggleable option to help machines cope with measuring features
             for many large proteins at the same time which would all need to be loaded into memory.
@@ -865,9 +867,9 @@ class Measure(object):
         directory, see :meth:`measurement_settings`.
 
         A run started here is a new run: the log and the table of unmeasured structures
-        (UNMEASURED_FILE) are emptied first. At the end, the number of structures and of
-        feature values that could not be measured is printed, and the table lists them with
-        the reason.
+        (``unmeasured_pdb_files.csv``) are emptied first. At the end, the number of
+        structures and of feature values that could not be measured is printed, and the
+        table lists them with the reason.
         '''
         if not self.run_ready:
             print('No pdb files available for measurements, see earlier error.')
@@ -900,8 +902,8 @@ class Measure(object):
         differ from those the measurement was started with.
 
         The structure files that are whole in the log are kept, and so are those listed in
-        the table of unmeasured structures (UNMEASURED_FILE). The others are measured, and
-        added to the log and to the table.
+        the table of unmeasured structures (``unmeasured_pdb_files.csv``). The others are
+        measured, and added to the log and to the table.
 
         :param retry_failed: True to measure again the structures listed in the table of
             unmeasured structures as having no measurements at all (time limit reached,
