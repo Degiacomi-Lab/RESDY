@@ -2,8 +2,18 @@ import shutil
 import sys
 import os
 import contextlib
+import importlib
 import multiprocessing as mp
 import threading
+from concurrent.futures import TimeoutError as TaskTimeout
+from concurrent.futures import as_completed
+
+try:
+    from pebble import ProcessExpired, ProcessPool
+except ImportError as error:
+    raise ImportError('RESDY needs the package pebble for its parallel runs. Install it with: '
+                      'pip install "pebble>=5.2"   or   conda install -c conda-forge pebble'
+                      ) from error
 
 
 # Oldest biobox RESDY works with. Earlier versions lack ``Xlink.get_half_sphere``, which the
@@ -60,28 +70,6 @@ STANDARD_RESIDS = {'ALA': 'A', 'ARG': 'R', 'ASN': 'N', 'ASP': 'D', 'CYS': 'C', '
                     'GLU': 'E', 'GLY': 'G', 'HIS': 'H', 'ILE': 'I', 'LEU': 'L', 'LYS': 'K',
                     'MET': 'M', 'PHE': 'F', 'PRO': 'P', 'SER': 'S', 'THR': 'T', 'TRP': 'W',
                     'TYR': 'Y', 'VAL': 'V'}
-
-
-@contextlib.contextmanager
-def get_worker_lock(parallel, ctx=None):
-    '''
-    Return a lock suitable for workers that are going to run when parallel running is required.
-    This stops creation of a lock when running in series, reducing the chance of hanging scripts.
-
-    :param parallel: True when work is given to a multiprocessing pool with either protein curation
-        or sidechain measurements desired to be ran in parallel
-    :type parallel: bool
-    :param ctx: Multiprocessing context that the pool is built off such that the Manager created in
-        the function sorting the parallelisation and this share the same start method. None will
-        use the default multiprocessing context
-    '''
-    mp.freeze_support()
-    if parallel:
-        manager_cls = ctx.Manager if ctx is not None else mp.Manager
-        with manager_cls() as manager:
-            yield manager.Lock()
-    else:
-        yield threading.Lock()
 
 
 @contextlib.contextmanager
@@ -210,6 +198,79 @@ def parallel_context():
     print(">> Could not get 'forkserver' or 'spawn' multiprocessing context," \
         "defaulting to 'fork'")
     return mp.get_context()
+
+
+def _import_module(module_name):
+    '''
+    Run in each worker process when it starts: import the module the tasks need. The
+    workers then load it at the same time. Without this, each worker would load it while
+    receiving its first task, which only one worker can do at a time.
+
+    :param module_name: name of the module to import.
+    :type module_name: str
+    '''
+    importlib.import_module(module_name)
+
+
+def run_with_timeout(function, items, n_workers, timeout, context=None, max_tasks=20,
+                     on_result=None):
+    '''
+    Call ``function(item)`` for every item in worker processes. A worker that takes longer
+    than ``timeout`` seconds on one item is killed and replaced, and the other items are
+    still processed.
+
+    :param function: what to call on each item. It is sent to the workers, so it has to be
+        a function or a method that can be pickled.
+    :param items: the items, one call per item.
+    :type items: list
+    :param n_workers: number of worker processes. No more workers than items are started.
+    :type n_workers: int
+    :param timeout: seconds one item may take. None means no limit.
+    :type timeout: int, float, None
+    :param context: multiprocessing context the workers are started with. None uses the
+        default context.
+    :param max_tasks: number of items after which a worker is replaced by a new one. None
+        means a worker is never replaced.
+    :type max_tasks: int, None
+    :param on_result: called in the main process as ``on_result(index, status, value)`` each
+        time an item is finished, in the order the items finish.
+    :returns: one (status, value) pair per item, in the order of ``items``. The status is
+        'ok' (value: what the function returned), 'error' (value: the exception as text),
+        'timeout' or 'died' (value: None in both).
+    :rtype: list
+    '''
+    if context is None:
+        context = mp.get_context()
+    if max_tasks is None:
+        max_tasks = 0                       # pebble: 0 means a worker is never replaced
+    outcomes = [None] * len(items)
+    if len(items) == 0:
+        return outcomes
+    # no more workers than items: each worker costs a start and an import
+    n_workers = max(1, min(n_workers, len(items)))
+
+    module_name = getattr(function, '__module__', None) or 'builtins'
+    with ProcessPool(max_workers=n_workers, max_tasks=max_tasks, context=context,
+                     initializer=_import_module, initargs=(module_name,)) as pool:
+        index_of = {}
+        for index, item in enumerate(items):
+            future = pool.schedule(function, args=(item,), timeout=timeout)
+            index_of[future] = index
+
+        for future in as_completed(index_of):
+            index = index_of[future]
+            try:
+                outcome = ('ok', future.result())
+            except TaskTimeout:
+                outcome = ('timeout', None)
+            except ProcessExpired:
+                outcome = ('died', None)
+            except Exception as error:
+                outcome = ('error', f'{type(error).__name__}: {error}')
+            outcomes[index] = outcome
+            if on_result is not None:
+                on_result(index, outcome[0], outcome[1])
+    return outcomes
 
 
 

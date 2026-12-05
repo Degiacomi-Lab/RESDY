@@ -59,6 +59,7 @@ The following required dependencies are installed by `pip install -e .`, and are
 * <a href="https://anaconda.org/conda-forge/biobox">biobox</a> (2.0 or later; `pip install -e .` checks for it but cannot install it, see Installation)
 * <a href="https://anaconda.org/conda-forge/matplotlib">matplotlib</a>
 * <a href="https://anaconda.org/conda-forge/seaborn">seaborn</a>
+* <a href="https://anaconda.org/conda-forge/pebble">pebble</a> (5.2 or later; runs the parallel workers and stops one that exceeds its time limit)
 
 There are also a couple of other required packages for running this pipeline and must be added by hand:
 * <a href="https://anaconda.org/salilab/modeller">Modeller</a> (conda, salilab channel) is needed to patch gaps in a structure, without it all protein curation is unavailable significantly limiting output.
@@ -234,9 +235,12 @@ UP = RD.Uniprot()
   - `count_organism_proteins()` function allows you to pass a code for a whole proteome and extract information about all the proteins within this.
 
 * The `Protein` class (<a href="https://github.com/Degiacomi-Lab/RESDY/blob/main/src/resdy/protein.py">src/resdy/protein.py</a>) is used to handle extracting PDB and AlphaFold files for proteins specified within the Uniprot class. Structures are downloaded and patched to ensure good quality structures as used for calculations.
+  - An input row that cannot be curated is listed with the reason in `uncuratable_pdb_files.csv`, in the output directory, and the run goes on. In a parallel run, `parallel_timeout` is the time in seconds one input row may take.
 
 
 * The `Measure` class (<a href="https://github.com/Degiacomi-Lab/RESDY/blob/main/src/resdy/measure.py">src/resdy/measure.py</a>) has been implemented to facilitate the addition of new measurable features. This is done by implementing a new measuring class in a new file, saved in the `src/resdy/features` folder.
+  - A structure or a feature value that cannot be measured is listed with the reason in `unmeasured_pdb_files.csv`, in the output directory, and the run goes on. In a parallel run, `parallel_timeout` is the time in seconds one structure file may take.
+  - `restart_measure_data()` continues an interrupted measurement from its log (`activate_log=True`), structure file by structure file. `retry_failed=True` also measures again the structures listed as having no measurements at all. See the FAQ of the documentation.
 
 * The `Analysis` class (<a href="https://github.com/Degiacomi-Lab/RESDY/blob/main/src/resdy/analysis.py">src/resdy/analysis.py</a>) is responsible for aggregating the data (calculating mean, std, range for the feature of each residue of interest), scrape GO Terms from the Uniprot Database for each protein.
   - `Analysis` class takes the `Measure.df` pandas dataframe as the input.

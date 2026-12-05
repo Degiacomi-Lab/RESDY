@@ -2,11 +2,11 @@ import re
 import os
 import sys
 import shutil
-import subprocess
 import pandas as pd
 import numpy as np
 import biobox as bb
 from .error_reporting import report_error_to_file
+from .external import DEFAULT_PROGRAM_LIMIT, run_program
 
 
 class PROPKA():
@@ -30,7 +30,8 @@ class PROPKA():
                                 'atom_select_names_nonmod': ['NZ'],
                                 'atom_select_names_modified': ['NZ', 'N07']},
                  error_filename = 'measure_errors.txt',
-                 cache_policy='auto'):
+                 cache_policy='auto',
+                 program_timeout=DEFAULT_PROGRAM_LIMIT):
         '''
         Setup the PKA class as required. Take input on which method to use and if to include
         modified structures.
@@ -55,8 +56,13 @@ class PROPKA():
             than curated pdb file, 'always' - always run propka, 'never' - always take previous
             run if it exists
         :type cache_policy: str
+        :param program_timeout: Seconds the external program may run on one structure. At the
+            limit the program is ended and the feature has no value for that structure.
+            None means no limit.
+        :type program_timeout: int, float, None
         '''
         self.include_modified = include_modified
+        self.program_timeout = program_timeout
         self.aa_properties = aa_properties
         self.error_filename = error_filename
         if self.error_filename != 'no_record':
@@ -147,9 +153,11 @@ class PROPKA():
             f = None
             try:
                 f = open(propka_error_file_name, 'w')
-                process = subprocess.Popen([sys.executable, '-m', 'propka', path],
-                                    stdout=f, stderr=f)
-                stdout, stderr = process.communicate()
+                # PROPKA can end with an error code and still have written its output,
+                # so the code is not checked: the output file is what is read
+                run_program([sys.executable, '-m', 'propka', path],
+                            timeout=self.program_timeout, check=False,
+                            stdout=f, stderr=f)
                 f.close()
                 shutil.move(propka_write_output, propka_exist_output)
 

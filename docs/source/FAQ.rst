@@ -95,6 +95,72 @@ Saved as ``resdy/features/NEIGHBOURS.py``, it is then used like any shipped feat
 ``include_modified``.
 
 
+How do I add a feature that runs an external program?
+-----------------------------------------------------
+
+When the value comes from a program outside Python, launch the program with ``run_program``
+from ``resdy/features/external.py``, and not with ``subprocess`` directly. ``run_program``
+waits for the program and ends it if it runs longer than its time limit, so a program that
+hangs costs one missing value and not the run. Give the constructor a ``program_timeout``
+argument, so that the user can change the limit. The feature stays in its own file, as any
+other.
+
+.. code-block:: python
+
+    import os
+    import pandas as pd
+    from .external import DEFAULT_PROGRAM_LIMIT, run_program
+
+
+    class MYSCORE():
+        '''
+        A score per residue, computed by the external program ``myscore``.
+        '''
+
+        def __init__(self, include_modified=False,
+                     aa_properties=None,
+                     error_filename='measure_errors.txt',
+                     program_timeout=DEFAULT_PROGRAM_LIMIT):
+            self.include_modified = include_modified
+            self.aa_properties = aa_properties
+            self.error_filename = error_filename
+            self.program_timeout = program_timeout
+
+        def calculate(self, path, M=None):
+            out_path = os.path.splitext(path)[0] + '_myscore.csv'
+
+            # raises an error if the program is not installed, ends with an error code,
+            # or reaches the time limit
+            run_program(['myscore', '--in', path, '--out', out_path],
+                        timeout=self.program_timeout)
+
+            scores = pd.read_csv(out_path)      # columns: chain, resid, score
+            os.remove(out_path)
+            return pd.DataFrame({'Chain': scores['chain'],
+                                 'Resid': scores['resid'],
+                                 'myscore': scores['score']})
+
+The limit is 100 seconds unless the user gives another one::
+
+    M = RD.Measure(df_input=df, features_dict={'myscore': {'program_timeout': 300}})
+
+The shipped features ``propka``, ``pkaani`` and ``legolas`` take ``program_timeout`` in the
+same way.
+
+Three points to keep in mind:
+
+* Let the error of ``run_program`` leave ``calculate``, as above. ``Measure`` then leaves the
+  value of that structure missing, writes a row with the reason to
+  ``unmeasured_pdb_files.csv``, and goes on to the next feature.
+* Keep ``program_timeout`` below the ``parallel_timeout`` of the measurement. Otherwise the
+  worker is stopped first, the whole structure is lost, and the program is left running.
+* Any option of ``subprocess.run`` can be given to ``run_program``, for example ``cwd=`` or
+  ``stdout=``. A test of the repository fails if a feature file uses ``subprocess`` itself.
+
+``run_program`` ends the program it launched. If that program starts programs of its own,
+those are not ended with it.
+
+
 How do I pass parameters to a feature?
 --------------------------------------
 
@@ -278,18 +344,126 @@ features are calculated on the structures. This may present as extremely large d
 extent of this before using for any model runs such that correct filters can be applied.
 
 
+What happens to a structure that cannot be curated or measured?
+---------------------------------------------------------------
+
+RESDY does not stop for one structure. It lists the structure in a table in the output
+directory, with the reason, and goes on with the others. There is one table per step.
+
+``uncuratable_pdb_files.csv`` is written by
+:meth:`PDB.gather_proteins <resdy.protein.PDB.gather_proteins>`. It has one row per reason
+for which an input row could not be curated, with the columns ``Uniprot``, ``PDB`` and
+``Error``. The error is the message of the step that failed, ``time limit of N s reached``,
+or ``worker process ended``. In the last two cases the files that the worker wrote for that
+entry during the run are removed from the ``curated`` folder, so that a file cut short is
+not measured afterwards. Rows are added to this table and a new curation does not empty it.
+
+``unmeasured_pdb_files.csv`` is written by :class:`Measure <resdy.measure.Measure>`. Its
+columns are ``Uniprot_Entry``, ``PDB_Code`` (the name of the structure file, without its
+extension), ``Feature`` and ``Reason``. The ``Feature`` column says what is missing:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 80
+
+   * - Feature
+     - Meaning
+   * - ``(all)``
+     - The structure has no measurements at all: its file could not be read, it reached the
+       time limit (``time limit of N s reached``), or its worker ended
+       (``worker process ended``). The structure has no rows in the results.
+   * - ``(no residue)``
+     - The structure has no residue of interest in the chains measured, so there was
+       nothing to measure.
+   * - the name of a feature
+     - That feature raised an error on the structure, or returned an empty table. The
+       structure is in the results, with a missing value in the columns of the feature.
+
+A run started with :meth:`measure_data <resdy.measure.Measure.measure_data>` empties this
+table first. At the end of the run, the number of structures and of feature values that could
+not be measured is printed.
+
+
+How do I limit the time one structure may take?
+-----------------------------------------------
+
+Both :class:`PDB <resdy.protein.PDB>` and :class:`Measure <resdy.measure.Measure>` take
+``parallel_timeout``, in seconds. In a parallel run, a worker that spends longer than this on
+one input row (curation) or on one structure file (measurement) is stopped, the structure is
+listed in the table of the step (see the question above), and the run goes on.
+
+.. code-block:: python
+
+    pdb = RD.PDB(outdir=outdir, parallel=True, parallel_timeout=12000)   # the default
+    M = RD.Measure(pdb.df, outdir=outdir, parallel=True, parallel_timeout=1800)   # the default
+
+``parallel_timeout=None`` means no limit. The limit applies to parallel runs only: a run in
+series has none.
+
+A feature that launches an external program has a limit of its own, ``program_timeout``,
+which costs one missing value and not the whole structure. See
+`How do I add a feature that runs an external program?`_
+
+
+How do I continue a measurement that was interrupted?
+-----------------------------------------------------
+
+Build the :class:`Measure <resdy.measure.Measure>` object with the same arguments as before,
+and call :meth:`restart_measure_data <resdy.measure.Measure.restart_measure_data>` in place
+of :meth:`measure_data <resdy.measure.Measure.measure_data>`:
+
+.. code-block:: python
+
+    M = RD.Measure(pdb.df, outdir=outdir, activate_log=True, parallel=True)
+    M.restart_measure_data()
+
+A ``ValueError`` is raised if the settings differ from those the measurement was started
+with. The restart works by structure file. It needs the log of the measurement, which is
+written only when the measurement was started with ``activate_log=True`` (the default is
+False), and it reads ``unmeasured_pdb_files.csv``. Both are in the output directory:
+
+* a structure file whose measurements are whole in the log is kept as it is;
+* a structure listed in ``unmeasured_pdb_files.csv`` as ``(all)`` or ``(no residue)`` is not
+  measured again;
+* every other structure file is measured, and added to the log and to the table. This
+  includes the files that were being measured when the run stopped.
+
+To also measure again the structures listed as ``(all)``, for example after raising
+``parallel_timeout``:
+
+.. code-block:: python
+
+    M = RD.Measure(pdb.df, outdir=outdir, activate_log=True, parallel=True,
+                   parallel_timeout=7200)
+    M.restart_measure_data(retry_failed=True)
+
+Their rows are removed from the table, and written again if they fail again. Note that
+``parallel_timeout`` is not one of the settings compared, so it can be changed between the
+run and its restart.
+
+A single feature that failed on a structure is never measured again by a restart, with or
+without ``retry_failed``: the structure is whole in the log, with a missing value. To measure
+it again, start a new run with ``measure_data``.
+
+``restart_measure_data`` reads the log named ``measure_log.txt``. If the measurement was
+started with another ``log_path``, call
+:meth:`restart_measure <resdy.measure.Measure.restart_measure>` (or
+:meth:`restart_measure_pdb_only <resdy.measure.Measure.restart_measure_pdb_only>` in PDB_only
+mode) with ``log_path`` and ``retry_failed``.
+
+
 Why is running RESDY in parallel mode taking more cores than set?
 -----------------------------------------------------------------
 
 Setting the number of cores to use will set the initial number or cores to use for the task
 and the number of workers to use at that given time. However, due to the nature of calling
 other programmes in processes in this codebase in the classes :class:`PDB <resdy.protein.PDB>`
-and :class:`Measures <resdy.measures.PDB>`, these may spawn other processes at the same time
+and :class:`Measure <resdy.measure.Measure>`, these may spawn other processes at the same time
 causing more cores than allocated to be used. Please be mindful when setting the number of
 cores to use as this may use more computational power than you are anticipating using.
-The default number of cores to use is currently set at 50% of the available cores. if
+The default number of cores to use is currently set at 75% of the available cores. If
 running on a large number of cores in parallel creates memory problems, please look into
-using big_protein mode for featuristaion in :class:`Measures <resdy.measures.PDB>` where
+using big_protein mode for featuristaion in :class:`Measure <resdy.measure.Measure>` where
 large proteins are sectioned off and measurements for these are done in series after the
 remaining proteins are done in parallel first.
 
@@ -298,7 +472,7 @@ big_protein_mode. This is a specific flag to separate off large proteins (curren
 more than 10,000 atoms) and run these proteins in series after the parallel running has finished
 on all feasible proteins within this. This feature is potentially very useful if you are planning
 to add in memory intensive features to the codebase. To use, simply pass 
-``big_protein_mode=True`` to the initialisation of :class:`Measures <resdy.measures.PDB>`.
+``big_protein_mode=True`` to the initialisation of :class:`Measure <resdy.measure.Measure>`.
 
 
 How much data is collected when running the RESDY codebase?
