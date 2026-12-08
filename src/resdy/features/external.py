@@ -1,10 +1,12 @@
 '''
-The one place where a feature launches an external program.
+Houses functionality for controlling the launches of external programmes.
+All measurements utilising external programmes should use go through functions
+within this script.
 '''
 import subprocess
 
 #: Seconds an external program may run when the feature gives no limit.
-DEFAULT_PROGRAM_LIMIT = 100
+DEFAULT_PROGRAM_LIMIT = 200
 
 
 def run_program(command, timeout=DEFAULT_PROGRAM_LIMIT, check=True, **kwargs):

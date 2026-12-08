@@ -13,7 +13,6 @@ import pandas as pd
 sys.path.insert(0, os.path.join(os.path.dirname(sys.path[0]), "src"))
 import resdy as RD
 
-# the fake feature of the tests, importable by the worker processes too
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fake_features
 

@@ -242,11 +242,12 @@ def run_with_timeout(function, items, n_workers, timeout, context=None, max_task
     if context is None:
         context = mp.get_context()
     if max_tasks is None:
-        max_tasks = 0                       # pebble: 0 means a worker is never replaced
+        # pebble: 0 means a worker is never replaced
+        max_tasks = 0
     outcomes = [None] * len(items)
     if len(items) == 0:
         return outcomes
-    # no more workers than items: each worker costs a start and an import
+    # no more workers than items: reduces unnecessary computation and imports
     n_workers = max(1, min(n_workers, len(items)))
 
     module_name = getattr(function, '__module__', None) or 'builtins'

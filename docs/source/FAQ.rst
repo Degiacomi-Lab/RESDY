@@ -101,9 +101,9 @@ How do I add a feature that runs an external program?
 When the value comes from a program outside Python, launch the program with ``run_program``
 from ``resdy/features/external.py``, and not with ``subprocess`` directly. ``run_program``
 waits for the program and ends it if it runs longer than its time limit, so a program that
-hangs costs one missing value and not the run. Give the constructor a ``program_timeout``
-argument, so that the user can change the limit. The feature stays in its own file, as any
-other.
+hangs costs will only affect one measurement value and not break the entire run of measurements.
+Give the constructor a ``program_timeout`` argument, so that the user can change the limit.
+The feature stays in its own file, as any other.
 
 .. code-block:: python
 
@@ -349,6 +349,8 @@ What happens to a structure that cannot be curated or measured?
 
 RESDY does not stop for one structure. It lists the structure in a table in the output
 directory, with the reason, and goes on with the others. There is one table per step.
+This ensures measurements tables are produced and time spent calculating data is not
+wasted.
 
 ``uncuratable_pdb_files.csv`` is written by
 :meth:`PDB.gather_proteins <resdy.protein.PDB.gather_proteins>`. It has one row per reason
@@ -398,10 +400,11 @@ listed in the table of the step (see the question above), and the run goes on.
     M = RD.Measure(pdb.df, outdir=outdir, parallel=True, parallel_timeout=1800)   # the default
 
 ``parallel_timeout=None`` means no limit. The limit applies to parallel runs only: a run in
-series has none.
+series has no limit in all cases.
 
 A feature that launches an external program has a limit of its own, ``program_timeout``,
-which costs one missing value and not the whole structure. See
+this ensures that if the external programme gets stuck, only the single measurement is lost
+rather than measurements for the whole structure. See
 `How do I add a feature that runs an external program?`_
 
 
