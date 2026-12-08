@@ -15,6 +15,34 @@ from resdy import patcher
 from resdy.geometry import check_geometry
 
 class Test_Patcher(unittest.TestCase):
+    # the curation of 2MWS-alt-1 that several tests look at, made once (see _curated_2mws)
+    shared_dir = None
+    shared_curation = None
+
+    @classmethod
+    def tearDownClass(cls):
+        if cls.shared_dir is not None:
+            shutil.rmtree(cls.shared_dir, ignore_errors=True)
+
+    def _curated_2mws(self):
+        '''
+        Curate demo/conformations/2MWS-alt-1.pdb at gap=10, once for the whole class.
+
+        :returns: the path of the structure that was curated, and what curate returned
+            (the path of the curated file, the largest gap, the geometry report).
+        '''
+        cls = type(self)
+        if cls.shared_curation is None:
+            cls.shared_dir = tempfile.mkdtemp(prefix='resdy_test_patcher_')
+            os.makedirs(os.path.join(cls.shared_dir, 'conformations'))
+            pdb = os.path.join(cls.shared_dir, 'conformations', '2MWS-alt-1.pdb')
+            fasta = os.path.join(cls.shared_dir, 'conformations', '2MWS.fasta')
+            shutil.copyfile(os.path.join('demo', 'conformations', '2MWS-alt-1.pdb'), pdb)
+            shutil.copyfile(os.path.join('demo', 'conformations', '2MWS.fasta'), fasta)
+            result = RD.Patcher().curate(pdb=pdb, fasta=fasta, outdir=cls.shared_dir, gap=10)
+            cls.shared_curation = (pdb, result)
+        return cls.shared_curation
+
     def setUp(self):
         self.outdir = 'resdy_test_patcher'
         os.makedirs(self.outdir, exist_ok=True)
@@ -43,11 +71,7 @@ class Test_Patcher(unittest.TestCase):
         return {c: np.mean(v, axis=0) for c, v in pts.items()}
 
     def test_patcher_pipeline(self):
-        pdb = f"{self.outdir}{os.sep}conformations{os.sep}2MWS-alt-1.pdb"
-        fasta = f"{self.outdir}{os.sep}conformations{os.sep}2MWS.fasta"
-        gap = 10
-        outname, largest, geometry = self.P.curate(pdb=pdb, fasta=fasta,
-                                                   outdir=self.outdir, gap=gap)
+        pdb, (outname, largest, geometry) = self._curated_2mws()
         self.assertTrue(os.path.isfile(outname))
         self.assertEqual(largest, 0)
 
@@ -57,11 +81,8 @@ class Test_Patcher(unittest.TestCase):
         Modeller returns each patched chain in its own frame, so reassembling the chains
         without putting each one back destroys the quaternary structure.
         '''
-        pdb = f"{self.outdir}{os.sep}conformations{os.sep}2MWS-alt-1.pdb"
-        fasta = f"{self.outdir}{os.sep}conformations{os.sep}2MWS.fasta"
+        pdb, (outname, _, _) = self._curated_2mws()
         before = self._chain_centroids(pdb)
-        outname, _, _ = self.P.curate(pdb=pdb, fasta=fasta,
-                                      outdir=self.outdir, gap=10)
         after = self._chain_centroids(outname)
 
         self.assertEqual(sorted(before), sorted(after))
@@ -76,10 +97,7 @@ class Test_Patcher(unittest.TestCase):
 
     def test_curate_reports_geometry(self):
         '''curate must hand back a geometry report for the assembled structure.'''
-        pdb = f"{self.outdir}{os.sep}conformations{os.sep}2MWS-alt-1.pdb"
-        fasta = f"{self.outdir}{os.sep}conformations{os.sep}2MWS.fasta"
-        outname, largest, geometry = self.P.curate(pdb=pdb, fasta=fasta,
-                                                    outdir=self.outdir, gap=10)
+        pdb, (outname, largest, geometry) = self._curated_2mws()
         for key in ('n_atoms', 'n_clashes', 'min_contact', 'n_modelled_residues',
                     'involves_modelled', 'inter_chain'):
             self.assertIn(key, geometry)
