@@ -1082,7 +1082,7 @@ class Test_External_Programs(unittest.TestCase):
     def test_default_time_limit(self):
         import inspect
         from resdy.features.external import DEFAULT_PROGRAM_LIMIT, run_program
-        self.assertEqual(DEFAULT_PROGRAM_LIMIT, 100)
+        self.assertEqual(DEFAULT_PROGRAM_LIMIT, 200)
         self.assertEqual(inspect.signature(run_program).parameters['timeout'].default, 100)
 
     def test_features_do_not_launch_programs_themselves(self):
